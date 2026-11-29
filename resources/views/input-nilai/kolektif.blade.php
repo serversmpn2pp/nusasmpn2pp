@@ -128,10 +128,21 @@
     @endif
 
     @if ($komponenDipilih->isNotEmpty())
-        <section class="panel bulk-grade-workspace" aria-labelledby="judul-tabel-kolektif">
+        <section class="panel bulk-grade-workspace" id="tabel-nilai-kolektif" aria-labelledby="judul-tabel-kolektif" data-bulk-workspace>
             <div class="bulk-grade-heading">
-                <div><h2 id="judul-tabel-kolektif">Daftar nilai siswa</h2><p>{{ $anggota->count() }} siswa &middot; {{ $komponenDipilih->count() }} komponen</p></div>
-                <span class="badge {{ $dipublikasikan ? 'badge-active' : 'badge-warning' }}" data-bulk-publication>{{ $dipublikasikan ? 'Dipublikasikan' : 'Draf' }}</span>
+                <div class="bulk-grade-heading-context">
+                    <h2 id="judul-tabel-kolektif">Daftar nilai siswa</h2>
+                    <p><span class="bulk-grade-fullscreen-context">{{ $penugasan->kelas?->nama }} &middot; {{ $penugasan->mataPelajaran?->nama }} &middot; {{ ucfirst($semester) }} &middot; </span>{{ $anggota->count() }} siswa &middot; {{ $komponenDipilih->count() }} komponen</p>
+                </div>
+                <div class="bulk-grade-heading-actions">
+                    <span class="badge {{ $dipublikasikan ? 'badge-active' : 'badge-warning' }}" data-bulk-publication>{{ $dipublikasikan ? 'Dipublikasikan' : 'Draf' }}</span>
+                    @if ($anggota->isNotEmpty())
+                        <button type="button" class="button button-muted button-sm" title="Layar penuh" aria-controls="tabel-nilai-kolektif" data-bulk-fullscreen-toggle hidden>
+                            <span data-bulk-expand-label><i data-lucide="maximize" aria-hidden="true"></i> Layar penuh</span>
+                            <span data-bulk-exit-label hidden><i data-lucide="minimize" aria-hidden="true"></i> Keluar layar penuh</span>
+                        </button>
+                    @endif
+                </div>
             </div>
             @if ($anggota->isEmpty())
                 <div class="empty-state">Belum ada siswa aktif di kelas ini.</div>

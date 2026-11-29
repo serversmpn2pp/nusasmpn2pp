@@ -21,7 +21,7 @@ class CatatKehadiranSiswaPiketService
         private readonly AksesCatatanPresensiPiketService $akses,
     ) {}
 
-    public function catat(Pengguna $pengguna, AnggotaKelas $anggotaKelas, string $status, string $catatan, ?string $alasan = null, ?string $jamDatang = null, ?string $statusMasukManual = null): AbsensiSiswa
+    public function catat(Pengguna $pengguna, AnggotaKelas $anggotaKelas, string $status, ?string $catatan, ?string $alasan = null, ?string $jamDatang = null, ?string $statusMasukManual = null): AbsensiSiswa
     {
         $tahunPelajaran = $this->piket->tahunPelajaranAktif();
         $this->piket->pastikanSedangPiket($pengguna, $tahunPelajaran);
@@ -56,8 +56,13 @@ class CatatKehadiranSiswaPiketService
             if ($menunggu && ($absensi?->memilikiSanksiManual() || $absensi?->penugasan_presensi_id)) {
                 throw ValidationException::withMessages(['alasan_hadir_manual' => 'Laporkan koreksi catatan ini kepada Admin atau Wakil Kesiswaan.']);
             }
-            if ($menunggu && (! $jamDatang || mb_strlen(trim($catatan)) < 3)) {
-                throw ValidationException::withMessages(['jam_masuk' => 'Jam datang dan keterangan gangguan scan wajib diisi.']);
+            if ($menunggu && ! $jamDatang) {
+                throw ValidationException::withMessages(['jam_masuk' => 'Jam datang wajib diisi untuk gangguan scan.']);
+            }
+            $catatan = filled($catatan) ? trim($catatan) : null;
+            $catatanOpsional = $status === 'hadir' && ! $menunggu && $statusMasukManual !== null;
+            if (! $catatanOpsional && mb_strlen($catatan ?? '') < 3) {
+                throw ValidationException::withMessages(['catatan' => 'Keterangan minimal 3 karakter.']);
             }
 
             $statusSebelum = $absensi?->status_kehadiran;
@@ -90,7 +95,7 @@ class CatatKehadiranSiswaPiketService
                 'menit_pulang_cepat' => (int) $absensi->menit_pulang_cepat,
                 'status_kehadiran' => $status,
                 'sumber' => 'guru_piket',
-                'catatan' => trim($catatan),
+                'catatan' => $catatan,
             ]);
             if ($absensi->memilikiSanksiManual()) {
                 app(AturanPresensiManualService::class)->bekukan($absensi);

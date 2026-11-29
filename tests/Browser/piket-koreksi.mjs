@@ -59,7 +59,9 @@ try {
                 await choice.selectOption('terlambat');
                 assert.ok(await root.getByText('Input manual', {exact: false}).isVisible());
                 assert.ok(await root.getByText('Petugas Simulasi Admin', {exact: false}).isVisible());
-                await form.locator('textarea[name="catatan"]').fill('Koreksi manual berdasarkan konfirmasi.');
+                const notes = form.locator('textarea[name="catatan"]');
+                await notes.fill('');
+                assert.equal(await notes.evaluate(el => el.required), false);
                 if (fixture === 'checkout') {
                     assert.equal(await form.locator('[name="status_kehadiran"] option').count(), 1);
                     assert.ok(await root.getByText('Pulang 14:40', {exact: false}).isVisible());
@@ -68,8 +70,11 @@ try {
                     const status = form.getByLabel('Status kehadiran', {exact: true});
                     await status.selectOption('sakit');
                     assert.ok(await choice.isDisabled());
+                    assert.ok(await notes.evaluate(el => el.required));
+                    assert.equal(await form.evaluate(el => el.checkValidity()), false);
                     await status.selectOption('hadir');
                     assert.ok(await choice.isEnabled());
+                    assert.equal(await notes.evaluate(el => el.required), false);
                 }
                 assert.ok(await form.evaluate(el => el.checkValidity()));
                 assert.deepEqual(await form.evaluate(el => {
@@ -88,16 +93,19 @@ try {
             const form = choice.locator('xpath=ancestor::form');
             const verifying = fixture === 'verifikasi';
             const reason = page.locator(verifying ? '#hasil_verifikasi_scan' : '#alasan_hadir_manual');
+            const notes = form.locator('[name="catatan"]');
             await reason.selectOption(verifying ? 'gangguan_terkonfirmasi' : 'scan_bermasalah');
             assert.ok(await time.isVisible());
             assert.ok(await time.evaluate(el => el.required));
             assert.ok(await choice.isDisabled());
+            assert.ok(await notes.evaluate(el => el.required));
             await reason.selectOption('kartu_hilang');
             assert.ok(await time.isHidden());
             assert.ok(await choice.isEnabled());
             if (!verifying) assert.equal(await choice.inputValue(), 'tepat_waktu');
             await choice.selectOption('terlambat');
-            await form.locator('[name="catatan"]').fill('Kartu hilang dikonfirmasi.');
+            assert.equal(await notes.evaluate(el => el.required), verifying);
+            await notes.fill(verifying ? 'Kartu hilang dikonfirmasi.' : '');
             assert.deepEqual(await form.evaluate(el => {
                 const data = new FormData(el);
                 return [data.get('status_masuk_manual'), data.has('jam_masuk'), el.checkValidity()];

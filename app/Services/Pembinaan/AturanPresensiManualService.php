@@ -47,12 +47,24 @@ class AturanPresensiManualService
         $pengaturan->update(['pelanggaran_hadir_manual_id' => $jenis->id]);
     }
 
+    public function poinTerlambat(int $tahunId): int
+    {
+        return (int) (PengaturanPoinKeterlambatan::where('tahun_pelajaran_id', $tahunId)->value('poin_terlambat') ?? 15);
+    }
+
     public function bekukan(AbsensiSiswa $absensi): array
     {
-        if (is_array($absensi->aturan_poin_hadir_manual)) {
-            return $absensi->aturan_poin_hadir_manual;
+        $snapshot = $absensi->aturan_poin_hadir_manual;
+        $baru = ! is_array($snapshot);
+        $tahunId = (int) $absensi->tahun_pelajaran_id;
+        if ($baru) {
+            $snapshot = $this->aturan($tahunId) + ['diambil_pada' => now()->toISOString()];
         }
-        $snapshot = $this->aturan((int) $absensi->tahun_pelajaran_id) + ['diambil_pada' => now()->toISOString()];
+        // Do not reprice older flat-point records unless the arrival status is explicitly changed.
+        if ($absensi->hadirManualTanpaJam() && ! isset($snapshot['poin_terlambat'])
+            && ($baru || $absensi->isDirty('status_masuk'))) {
+            $snapshot['poin_terlambat'] = $this->poinTerlambat($tahunId);
+        }
         $absensi->aturan_poin_hadir_manual = $snapshot;
 
         return $snapshot;

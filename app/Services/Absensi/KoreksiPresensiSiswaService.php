@@ -121,7 +121,7 @@ class KoreksiPresensiSiswaService
         );
     }
 
-    public function koreksi(Pengguna $pengguna, AnggotaKelas $anggotaKelas, array $data): AbsensiSiswa
+    public function koreksi(Pengguna $pengguna, AnggotaKelas $anggotaKelas, array $data, bool $wajibCatatan = false): AbsensiSiswa
     {
         $tanggal = Carbon::parse($data['tanggal'])->toDateString();
         $anggotaKelas->loadMissing(['tahunPelajaran', 'kelas', 'siswa']);
@@ -133,11 +133,7 @@ class KoreksiPresensiSiswaService
         $adaPoin = LaporanPembinaanSiswa::where('siswa_id', $anggotaKelas->siswa_id)
             ->where('tahun_pelajaran_id', $anggotaKelas->tahun_pelajaran_id)->whereDate('tanggal_kejadian', $tanggal)
             ->whereNotNull('kunci_presensi_otomatis')->exists();
-        if (($ketat || $adaPoin) && blank($data['catatan'] ?? null)) {
-            throw ValidationException::withMessages(['catatan' => 'Alasan koreksi presensi berpoin wajib diisi.']);
-        }
-
-        $absensi = DB::transaction(function () use ($pengguna, $anggotaKelas, $data, $tanggal, $ketat, $adaPoin) {
+        $absensi = DB::transaction(function () use ($pengguna, $anggotaKelas, $data, $tanggal, $ketat, $adaPoin, $wajibCatatan) {
             AnggotaKelas::whereKey($anggotaKelas->id)->lockForUpdate()->firstOrFail();
             $pengaturan = $this->ambilPengaturan($tanggal);
             $absensi = AbsensiSiswa::query()
@@ -197,8 +193,14 @@ class KoreksiPresensiSiswaService
                 && ! $absensi->memilikiSanksiManual() && ! $absensi->menungguVerifikasiScan());
             $manualTanpaScan = ! $absensi->penugasan_presensi_id && $status === 'hadir' && ! $menunggu && ! $gangguan
                 && ! $adaScanMasuk;
-            $this->pastikanDataValid($data, $akses['terbatas_hari_ini'], (bool) $absensi->penugasan_presensi_id || $manualTanpaScan);
             $statusMasukManual = $data['status_masuk_manual'] ?? null;
+            $catatanOpsional = $manualTanpaScan && $hasilVerifikasi === null && $statusMasukManual !== null;
+            if (! $catatanOpsional) {
+                $this->pastikanCatatanKoreksi($catatan, $wajibCatatan, $akses['terbatas_hari_ini'], $ketat || $adaPoin);
+            }
+            if (! $absensi->penugasan_presensi_id && ! $manualTanpaScan && $status === 'hadir' && blank($jamMasuk)) {
+                throw ValidationException::withMessages(['jam_masuk' => 'Jam masuk wajib diisi jika status kehadiran adalah hadir.']);
+            }
             if ($manualTanpaScan && $statusMasukManual !== null) {
                 $jamMasuk = null;
             }
@@ -273,14 +275,15 @@ class KoreksiPresensiSiswaService
         return $absensi->refresh();
     }
 
-    private function pastikanDataValid(array $data, bool $catatanWajib, bool $bolehTanpaJam = false): void
+    private function pastikanCatatanKoreksi(?string $catatan, bool $wajibCatatan, bool $terbatasHariIni, bool $berpoin): void
     {
-        if ($catatanWajib && blank($data['catatan'] ?? null)) {
-            throw ValidationException::withMessages(['catatan' => 'Catatan koreksi wajib diisi oleh Guru PL.']);
+        if ($wajibCatatan && mb_strlen($catatan ?? '') < 3) {
+            throw ValidationException::withMessages(['catatan' => 'Alasan koreksi minimal 3 karakter.']);
         }
-
-        if (! $bolehTanpaJam && $data['status_kehadiran'] === 'hadir' && blank($data['jam_masuk'] ?? null)) {
-            throw ValidationException::withMessages(['jam_masuk' => 'Jam masuk wajib diisi jika status kehadiran adalah hadir.']);
+        if (blank($catatan) && ($berpoin || $terbatasHariIni)) {
+            throw ValidationException::withMessages(['catatan' => $berpoin
+                ? 'Alasan koreksi presensi berpoin wajib diisi.'
+                : 'Catatan koreksi wajib diisi oleh Guru PL.']);
         }
     }
 

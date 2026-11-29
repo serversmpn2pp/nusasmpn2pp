@@ -86,6 +86,19 @@ class AbsensiSiswa extends Model
             || ($this->status_kehadiran === 'hadir' && ! $this->menungguVerifikasiScan() && (int) $this->sanksi_manual_menit > 0);
     }
 
+    public function poinManualMengikutiKeterlambatan(): bool
+    {
+        return $this->hadirManualTanpaJam() && $this->status_masuk === 'terlambat'
+            && isset($this->aturan_poin_hadir_manual['poin_terlambat']);
+    }
+
+    public function poinAturanHadirManual(): int
+    {
+        $kunci = $this->poinManualMengikutiKeterlambatan() ? 'poin_terlambat' : 'poin';
+
+        return (int) ($this->aturan_poin_hadir_manual[$kunci] ?? 0);
+    }
+
     public function hadirManualTanpaJam(): bool
     {
         return $this->status_kehadiran === 'hadir' && ! $this->jam_masuk
@@ -158,7 +171,8 @@ class AbsensiSiswa extends Model
         $poin = (int) $this->poin_keterlambatan_terhitung;
         $jenis = $this->aturan_poin_hadir_manual['nama'] ?? null;
         if ($this->hadirManualTanpaJam()) {
-            $keterangan = $poin > 0 ? "Siswa mendapat {$poin} poin pelanggaran kartu."
+            $dasar = $this->poinManualMengikutiKeterlambatan() ? 'sesuai aturan keterlambatan' : 'pelanggaran kartu';
+            $keterangan = $poin > 0 ? "Siswa mendapat {$poin} poin {$dasar}."
                 : ($this->poin_keterlambatan_diproses_pada ? 'Tidak ada poin pelanggaran kartu yang diterapkan.' : 'Poin tanpa kartu mengikuti pengaturan sekolah.');
 
             return $alasan.'. '.($jenis ? 'Pelanggaran: '.$jenis.'. ' : '').$keterangan.' Segera hubungi admin sekolah untuk mendapatkan atau mengganti kartu pelajar.';

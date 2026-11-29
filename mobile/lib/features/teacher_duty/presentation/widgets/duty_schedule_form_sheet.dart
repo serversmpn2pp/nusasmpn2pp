@@ -271,6 +271,10 @@ class _DutyAttendanceFormSheetState extends State<DutyAttendanceFormSheet> {
   String? _manualCheckInStatus;
   TimeOfDay? _arrival;
   late final TextEditingController _notes;
+  bool get _noteOptional =>
+      _status == 'hadir' &&
+      ManualAttendanceRule.reasons.containsKey(_reason) &&
+      widget.rule.noteOptionalWithoutCard;
   @override
   void initState() {
     super.initState();
@@ -419,7 +423,9 @@ class _DutyAttendanceFormSheetState extends State<DutyAttendanceFormSheet> {
               minLines: 3,
               maxLines: 5,
               decoration: InputDecoration(
-                labelText: 'Keterangan',
+                labelText: _noteOptional
+                    ? 'Keterangan (opsional)'
+                    : 'Keterangan',
                 hintText: switch (_status) {
                   'hadir' => 'Contoh: Lupa membawa kartu, dikonfirmasi hadir',
                   'sakit' => 'Contoh: Demam, informasi dari orang tua',
@@ -433,8 +439,12 @@ class _DutyAttendanceFormSheetState extends State<DutyAttendanceFormSheet> {
                 _status == 'hadir'
                     ? (_reason == ManualAttendanceRule.scanIssue
                           ? ManualAttendanceRule.pendingExplanation
-                          : widget.rule.explanation)
-                    : 'Keterangan wajib diisi dan akan disimpan dalam riwayat perubahan presensi.',
+                          : widget.rule.explanationForArrival(
+                              _manualCheckInStatus,
+                              savedRule:
+                                  widget.student.manualSanctionNote != null,
+                            ))
+                    : 'Keterangan wajib diisi.',
                 style: const TextStyle(
                   fontSize: 11,
                   color: NusaColors.textSecondary,
@@ -477,7 +487,7 @@ class _DutyAttendanceFormSheetState extends State<DutyAttendanceFormSheet> {
           .showSnackBar(const SnackBar(content: Text('Isi jam datang.')));
       return;
     }
-    if (_notes.text.trim().length < 3) {
+    if (!_noteOptional && _notes.text.trim().length < 3) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Keterangan minimal 3 karakter.')),
       );

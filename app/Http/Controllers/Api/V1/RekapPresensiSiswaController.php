@@ -60,12 +60,12 @@ class RekapPresensiSiswaController extends Controller
             'status_kehadiran' => ['required', Rule::in(['hadir', 'izin', 'sakit', 'alfa'])],
             'jam_masuk' => ['nullable', 'date_format:H:i,H:i:s'],
             'jam_pulang' => ['nullable', 'date_format:H:i,H:i:s'],
-            'catatan' => ['required', 'string', 'min:3', 'max:2000'],
+            'catatan' => ['nullable', 'string', 'max:2000'],
             'alasan_hadir_manual' => ['nullable', Rule::in(array_keys(AbsensiSiswa::ALASAN_HADIR_MANUAL))],
             'status_masuk_manual' => ['nullable', Rule::in(array_keys(AbsensiSiswa::STATUS_MASUK_MANUAL))],
             'hasil_verifikasi_scan' => ['nullable', Rule::in(array_keys(AbsensiSiswa::HASIL_VERIFIKASI_SCAN))],
         ]);
-        $absensi = $service->koreksi($request->user(), $anggotaKelas, $data);
+        $absensi = $service->koreksi($request->user(), $anggotaKelas, $data, wajibCatatan: true);
 
         return $this->tanpaCache([
             'pesan' => 'Koreksi presensi berhasil disimpan.',

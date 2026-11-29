@@ -139,7 +139,9 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    final remote = _FakeTeacherDutyRemoteDataSource();
+    final remote = _FakeTeacherDutyRemoteDataSource(
+      noteOptionalWithoutCard: true,
+    );
 
     await _pump(tester, remote, const MyTeacherDutyView());
     await tester.tap(find.text('Siswa Piket NUSA'));
@@ -156,7 +158,10 @@ void main() {
     );
     await tester.tap(find.text('Kartu pelajar hilang').last);
     await tester.pumpAndSettle();
-    expect(find.textContaining('Aturan tanpa kartu: 15 poin'), findsOneWidget);
+    expect(
+      find.text('Tepat waktu: 5 poin. Terlambat: 15 poin.'),
+      findsOneWidget,
+    );
     expect(find.byKey(const Key('duty-scan-issue-arrival')), findsNothing);
     final arrivalStatus = find.byKey(const Key('duty-manual-entry-status'));
     await tester.ensureVisible(arrivalStatus);
@@ -164,10 +169,11 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Hadir terlambat').last);
     await tester.pumpAndSettle();
-    await tester.enterText(
-      find.widgetWithText(TextField, 'Keterangan'),
-      'Lupa membawa kartu, dikonfirmasi hadir oleh guru piket.',
+    expect(
+      find.text('Hadir terlambat: 15 poin sesuai aturan keterlambatan.'),
+      findsOneWidget,
     );
+    expect(find.text('Keterangan (opsional)'), findsOneWidget);
     await tester.ensureVisible(find.text('Simpan Kehadiran'));
     await tester.tap(find.text('Simpan Kehadiran'));
     await tester.pumpAndSettle();
@@ -176,6 +182,7 @@ void main() {
     expect(remote.lastAttendanceStatus, 'hadir');
     expect(remote.lastManualReason, 'kartu_hilang');
     expect(remote.lastManualCheckInStatus, 'terlambat');
+    expect(remote.lastNotes, '');
     expect(remote.lastCheckInTime, isNull);
     expect(find.text('Hadir'), findsWidgets);
     expect(tester.takeException(), isNull);
@@ -183,7 +190,10 @@ void main() {
   testWidgets('guru piket memilih scan bermasalah dan mencatat jam datang', (
     tester,
   ) async {
-    final remote = _FakeTeacherDutyRemoteDataSource(supportsScanIssue: true);
+    final remote = _FakeTeacherDutyRemoteDataSource(
+      supportsScanIssue: true,
+      noteOptionalWithoutCard: true,
+    );
     await _pump(tester, remote, const MyTeacherDutyView());
     await tester.tap(find.text('Siswa Piket NUSA'));
     await tester.pumpAndSettle();
@@ -198,6 +208,11 @@ void main() {
     expect(find.byType(TimePickerDialog), findsOneWidget);
     await tester.tap(find.text('OK'));
     await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Simpan Kehadiran'));
+    await tester.tap(find.text('Simpan Kehadiran'));
+    await tester.pumpAndSettle();
+    expect(remote.recordCalls, 0);
+    expect(find.text('Keterangan minimal 3 karakter.'), findsOneWidget);
     await tester.enterText(
       find.widgetWithText(TextField, 'Keterangan'),
       'Scanner gagal membaca kartu.',
@@ -233,10 +248,13 @@ final class _FakeTeacherDutyRemoteDataSource
     implements TeacherDutyRemoteDataSource {
   _FakeTeacherDutyRemoteDataSource({
     this.supportsScanIssue = false,
+    this.noteOptionalWithoutCard = false,
     this.studentOverride,
   });
   final MyDutyStudent? studentOverride;
   final bool supportsScanIssue;
+  final bool noteOptionalWithoutCard;
+  String? lastNotes;
   String? lastCheckInTime;
   String? lastManualCheckInStatus;
   static const year = DutyAcademicYear(id: 1, name: '2026/2027', active: true);
@@ -341,7 +359,12 @@ final class _FakeTeacherDutyRemoteDataSource
     page: page,
     hasMore: false,
     classId: classId,
-    manualRule: ManualAttendanceRule(supportsScanIssue: supportsScanIssue),
+    manualRule: ManualAttendanceRule(
+      supportsScanIssue: supportsScanIssue,
+      points: 5,
+      latePoints: 15,
+      noteOptionalWithoutCard: noteOptionalWithoutCard,
+    ),
   );
 
   @override
@@ -355,6 +378,7 @@ final class _FakeTeacherDutyRemoteDataSource
   }) async {
     recordCalls++;
     lastAttendanceStatus = status;
+    lastNotes = notes;
     lastManualReason = manualReason;
     lastCheckInTime = checkInTime;
     lastManualCheckInStatus = manualCheckInStatus;

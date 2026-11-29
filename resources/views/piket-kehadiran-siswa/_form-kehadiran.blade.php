@@ -25,9 +25,11 @@
                 <label>Jam datang <input type="time" name="jam_masuk" class="input" value="{{ $absensi?->jam_masuk ? substr($absensi->jam_masuk, 0, 5) : '' }}" disabled></label>
                 <p class="help-text" data-info-verifikasi hidden>Hadir &middot; Perlu verifikasi. Poin ditahan.</p>
             </div>
-            <p class="help-text" data-info-sanksi hidden>{{ $aturanHadirManual['poin'] }} poin tanpa kartu sesuai pengaturan presensi. Poin ini terpisah dari status masuk.</p>
         </div>
-        <textarea name="catatan" class="textarea" required placeholder="Keterangan petugas">{{ $absensi?->catatan }}</textarea>
+        <label>
+            Keterangan petugas<span data-catatan-opsional hidden> (opsional)</span>
+            <textarea name="catatan" class="textarea" maxlength="500" required>{{ $absensi?->catatan }}</textarea>
+        </label>
         <button class="button button-primary button-sm" type="submit">Simpan</button>
     </form>
 </details>

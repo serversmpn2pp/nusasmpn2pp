@@ -429,6 +429,10 @@ class _StudentAttendanceCorrectionSheetState
       (_verifying
           ? ManualAttendanceRule.reasons.containsKey(_scanReviewResult)
           : _regularManual && _manualReason != ManualAttendanceRule.scanIssue);
+  bool get _noteOptional =>
+      _regularManual &&
+      ManualAttendanceRule.reasons.containsKey(_manualReason) &&
+      widget.detail.manualRule.noteOptionalWithoutCard;
   bool get _offerIssueOnly =>
       !_verifying &&
       widget.detail.canVerifyScan &&
@@ -596,7 +600,11 @@ class _StudentAttendanceCorrectionSheetState
                   icon: Icons.info_outline,
                   text: _manualReason == ManualAttendanceRule.scanIssue
                       ? ManualAttendanceRule.pendingExplanation
-                      : widget.detail.manualRule.explanation,
+                      : widget.detail.manualRule.explanationForArrival(
+                          _manualCheckInStatus,
+                          savedRule:
+                              widget.detail.record.manualSanctionNote != null,
+                        ),
                 ),
             ],
             if (_present) ...[
@@ -649,14 +657,10 @@ class _StudentAttendanceCorrectionSheetState
               minLines: 3,
               maxLines: 5,
               decoration: InputDecoration(
-                labelText: _verifying ? 'Dasar verifikasi' : 'Alasan koreksi',
-                hintText: 'Tuliskan dasar perubahan data presensi',
+                labelText: _verifying
+                    ? 'Dasar verifikasi'
+                    : (_noteOptional ? 'Catatan (opsional)' : 'Alasan koreksi'),
               ),
-            ),
-            const SizedBox(height: 7),
-            const Text(
-              'Alasan disimpan dalam riwayat audit dan wajib diisi.',
-              style: TextStyle(fontSize: 10, color: NusaColors.textSecondary),
             ),
             const SizedBox(height: 18),
             NusaPrimaryButton(
@@ -703,7 +707,7 @@ class _StudentAttendanceCorrectionSheetState
       _message('Jam masuk wajib diisi untuk status hadir.');
       return;
     }
-    if (_notes.text.trim().length < 3) {
+    if (!_noteOptional && _notes.text.trim().length < 3) {
       _message('Alasan koreksi minimal 3 karakter.');
       return;
     }

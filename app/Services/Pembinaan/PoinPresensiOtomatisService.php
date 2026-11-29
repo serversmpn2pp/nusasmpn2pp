@@ -88,7 +88,7 @@ class PoinPresensiOtomatisService
                 }
             }
             $target = $jenis ? (int) ($jenis === 'alfa' ? $pengaturan?->poin_alfa
-                : ($manual ? $aturanManual['poin'] : $pengaturan?->poin_terlambat)) : 0;
+                : ($manual ? $absensi->poinAturanHadirManual() : $pengaturan?->poin_terlambat)) : 0;
             if ($laporan?->poin_dikecualikan_pada) {
                 $target = 0;
             } elseif (! $dapatMenambah && $target > 0) {
@@ -137,7 +137,7 @@ class PoinPresensiOtomatisService
                     'diproses_otomatis_pada' => now(),
                     'kronologi' => $tanpaJam
                         ? $absensi->labelHadirManualTanpaJam().' (input manual). '.AbsensiSiswa::ALASAN_HADIR_TANPA_KARTU[$absensi->alasan_hadir_manual]
-                            .'. Tercatat '.$target.' poin pelanggaran kartu.'
+                            .'. Tercatat '.$target.' poin '.($absensi->poinManualMengikutiKeterlambatan() ? 'sesuai aturan keterlambatan.' : 'pelanggaran kartu.')
                         : ($jenis === 'alfa' ? 'Hari sekolah berakhir tanpa kehadiran atau keterangan yang sah.'
                         : ($manual ? 'Hadir dicatat manual tanpa scan kartu. '
                             .(AbsensiSiswa::ALASAN_HADIR_MANUAL[$absensi->alasan_hadir_manual] ?? 'Input manual petugas')

@@ -125,7 +125,6 @@ class JadwalGuruPiketTest extends TestCase
             'status_kehadiran' => 'hadir',
             'status_masuk_manual' => 'terlambat',
             'alasan_hadir_manual' => 'tidak_membawa_kartu',
-            'catatan' => 'Lupa membawa kartu dan kehadirannya dikonfirmasi guru piket.',
         ])->assertRedirect()->assertSessionHasNoErrors();
 
         $this->assertDatabaseHas('absensi_siswa', [
@@ -133,6 +132,7 @@ class JadwalGuruPiketTest extends TestCase
             'status_kehadiran' => 'hadir',
             'status_masuk' => 'terlambat',
             'jam_masuk' => null,
+            'catatan' => null,
             'sanksi_manual_menit' => 0,
             'sumber' => 'guru_piket',
         ]);

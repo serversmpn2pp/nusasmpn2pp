@@ -12,12 +12,15 @@ class PengaturanPoinKeterlambatanService
 {
     public function aturanHadirManual(int $tahunPelajaranId): array
     {
-        $jenis = app(AturanPresensiManualService::class)->aturan($tahunPelajaranId);
+        $manual = app(AturanPresensiManualService::class);
+        $jenis = $manual->aturan($tahunPelajaranId);
 
         return [
             'menit_minimal' => 0,
             'pilih_status_masuk' => true,
             'poin' => (int) $jenis['poin'],
+            'poin_terlambat' => $manual->poinTerlambat($tahunPelajaranId),
+            'catatan_tanpa_kartu_opsional' => true,
             'pelanggaran' => $jenis,
             'alasan' => collect(AbsensiSiswa::ALASAN_HADIR_MANUAL)->map(fn ($label, $kode) => ['kode' => $kode, 'label' => $label])->values()->all(),
         ];

@@ -24,6 +24,7 @@ void main() {
       },
     });
     expect(detail.manualRule.points, 20);
+    expect(detail.manualRule.noteOptionalWithoutCard, isFalse);
     expect(detail.manualRule.supportsArrivalStatus, isTrue);
     expect(
       ManualAttendanceRule.fromJson({'menit_minimal': 5}).supportsArrivalStatus,
@@ -125,7 +126,7 @@ void main() {
   );
 
   testWidgets(
-    'koreksi tanpa scan menampilkan aturan dan menyimpan alasan kartu pada layar sempit',
+    'koreksi tanpa scan menampilkan dua aturan dan dapat disimpan tanpa catatan',
     (tester) async {
       tester.view.physicalSize = const Size(320, 640);
       tester.view.devicePixelRatio = 1;
@@ -149,7 +150,9 @@ void main() {
                             'tanggal_label': 'Kamis, 5 November 2026',
                             'aturan_hadir_manual': {
                               'pilih_status_masuk': true,
-                              'poin': 20,
+                              'poin': 5,
+                              'poin_terlambat': 15,
+                              'catatan_tanpa_kartu_opsional': true,
                             },
                             'item': {
                               'siswa': {'nama': 'Siswa Uji'},
@@ -158,7 +161,6 @@ void main() {
                                 'sumber': 'guru_piket',
                                 'alasan_hadir_manual': 'input_manual_petugas',
                                 'jam_masuk': '06:55',
-                                'catatan': 'Dikonfirmasi petugas.',
                               },
                             },
                           }),
@@ -185,7 +187,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(
-        find.textContaining('Aturan tanpa kartu: 20 poin'),
+        find.text('Tepat waktu: 5 poin. Terlambat: 15 poin.'),
         findsOneWidget,
       );
       final status = find.byKey(
@@ -196,12 +198,18 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Hadir tepat waktu').last);
       await tester.pumpAndSettle();
+      expect(
+        find.text('Hadir tepat waktu: 5 poin tanpa kartu.'),
+        findsOneWidget,
+      );
+      expect(find.text('Catatan (opsional)'), findsOneWidget);
       await tester.ensureVisible(find.text('Simpan Koreksi'));
       await tester.tap(find.text('Simpan Koreksi'));
       await tester.pumpAndSettle();
       expect(result?.manualReason, 'kartu_hilang');
       expect(result?.manualCheckInStatus, 'tepat_waktu');
       expect(result?.checkInTime, isNull);
+      expect(result?.notes, '');
       expect(tester.takeException(), isNull);
     },
   );

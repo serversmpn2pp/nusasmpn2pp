@@ -124,6 +124,8 @@
             const pilihanStatusManual = statusManual.querySelector('select');
             const gangguan = form.querySelector('[data-jam-gangguan]');
             const jam = gangguan.querySelector('input');
+            const catatan = form.querySelector('[name="catatan"]');
+            const labelOpsional = form.querySelector('[data-catatan-opsional]');
             const sync = () => {
                 alasan.hidden = status.value !== 'hadir'; pilihan.disabled = alasan.hidden; pilihan.required = !alasan.hidden;
                 gangguan.hidden = alasan.hidden || pilihan.value !== 'scan_bermasalah';
@@ -132,7 +134,10 @@
                 pilihanStatusManual.disabled = statusManual.hidden;
                 pilihanStatusManual.required = !statusManual.hidden;
                 form.querySelector('[data-info-verifikasi]').hidden = gangguan.hidden;
-                form.querySelector('[data-info-sanksi]').hidden = statusManual.hidden || !pilihan.value;
+                const opsional = !statusManual.hidden && !!pilihan.value;
+                catatan.required = !opsional;
+                catatan.minLength = opsional ? 0 : 3;
+                labelOpsional.hidden = !opsional;
             };
             status.addEventListener('change', sync); pilihan.addEventListener('change', sync); sync();
         });

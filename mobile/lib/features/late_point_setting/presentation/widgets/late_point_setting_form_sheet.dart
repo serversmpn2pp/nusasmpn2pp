@@ -125,7 +125,7 @@ class _LatePointSettingFormSheetState extends State<LatePointSettingFormSheet> {
                     fieldKey: const Key('manual-attendance-violation'),
                     value: _manualId,
                     decoration: const InputDecoration(
-                      labelText: 'Jenis pelanggaran dan poin',
+                      labelText: 'Pelanggaran tanpa kartu saat tepat waktu',
                     ),
                     options: [
                       for (final item in widget.setting.manualChoices)
@@ -152,7 +152,7 @@ class _LatePointSettingFormSheetState extends State<LatePointSettingFormSheet> {
                 ),
                 const SizedBox(height: 6),
                 const Text(
-                  'Diterapkan sekali, terpisah dari keterlambatan scan biasa. Petugas memilih status datang tanpa mengisi jam. Poin mengikuti master saat presensi dicatat; riwayat lama tetap tersimpan.',
+                  'Hadir tepat waktu memakai poin master. Hadir terlambat mengikuti poin per kejadian pada web NUSA. Poin tidak dijumlah.',
                   style: TextStyle(fontSize: 11.5, height: 1.4),
                 ),
                 const Divider(height: 28),

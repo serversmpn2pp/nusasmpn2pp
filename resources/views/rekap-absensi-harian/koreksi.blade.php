@@ -55,7 +55,7 @@
     @endif
 
     @if ($koreksiHariIniTerbatas ?? false)
-        <div class="alert">Koreksi Guru PL hanya berlaku hari ini. Catatan wajib diisi agar riwayat perubahan dapat diperiksa kembali.</div>
+        <div class="alert">Koreksi Guru PL hanya berlaku hari ini.</div>
     @endif
 
     <div class="detail-shell">
@@ -183,14 +183,13 @@
                                     @endif
                                 @endforeach
                             </select>
-                            @unless ($hanyaGangguan)<p class="help-text" id="info-sanksi-kartu">{{ $aturanHadirManual['poin'] }} poin tanpa kartu sesuai pengaturan presensi. Poin ini terpisah dari status masuk.</p>@endunless
                             <p class="help-text" id="info-gangguan-scan" hidden>Hadir · Perlu verifikasi. Poin ditahan.</p>
                             @error('alasan_hadir_manual')<p class="error-text">{{ $message }}</p>@enderror
                         </div>
                     @endif
                     <div class="field span-2">
-                        <label for="catatan">{{ $verifikasi ? 'Dasar verifikasi' : 'Catatan' }}</label>
-                        <textarea id="catatan" name="catatan" class="textarea @error('catatan') is-invalid @enderror" @required($verifikasi || ($koreksiHariIniTerbatas ?? false))>{{ old('catatan', $verifikasi ? '' : $absensi?->catatan) }}</textarea>
+                        <label for="catatan">{{ $verifikasi ? 'Dasar verifikasi' : 'Catatan' }}<span id="catatan-opsional" hidden> (opsional)</span></label>
+                        <textarea id="catatan" name="catatan" class="textarea @error('catatan') is-invalid @enderror" maxlength="2000" @required($verifikasi || ($koreksiHariIniTerbatas ?? false))>{{ old('catatan', $verifikasi ? '' : $absensi?->catatan) }}</textarea>
                         @error('catatan')
                             <p class="error-text">{{ $message }}</p>
                         @enderror
@@ -217,6 +216,8 @@
         const hasilVerifikasi = document.getElementById('hasil_verifikasi_scan');
         const statusManual = document.querySelector('[data-status-masuk-manual]');
         const pilihanStatusManual = statusManual?.querySelector('select');
+        const catatan = document.getElementById('catatan');
+        const labelOpsional = document.getElementById('catatan-opsional');
         const jamBukti = @json($scanMasukBukti?->waktu_scan->format('H:i:s'));
         let jamDiperiksa = jamMasukInput.value;
 
@@ -239,10 +240,11 @@
                 alasan.hidden = !hadir; pilihanAlasan.disabled = !hadir;
                 pilihanAlasan.required = hadir && @json($tanpaScan);
                 document.getElementById('info-gangguan-scan').hidden = !gangguan;
-                const infoSanksi = document.getElementById('info-sanksi-kartu');
-                if (infoSanksi) infoSanksi.hidden = gangguan || !pilihanAlasan.value;
-                document.getElementById('catatan').required = gangguan || @json($koreksiHariIniTerbatas ?? false);
             }
+            const catatanOpsional = tanpaJam && !hasilVerifikasi;
+            catatan.required = !catatanOpsional && (gangguan || !!hasilVerifikasi || @json($koreksiHariIniTerbatas ?? false));
+            catatan.minLength = gangguan || hasilVerifikasi ? 3 : 0;
+            labelOpsional.hidden = !catatanOpsional;
 
             if (! hadir) {
                 jamMasukInput.value = '';

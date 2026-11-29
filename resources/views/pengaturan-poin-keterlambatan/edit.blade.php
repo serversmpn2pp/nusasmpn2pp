@@ -80,9 +80,9 @@
 
         <section class="panel panel-pad feature-section" style="margin-top: 18px;">
             <h2 class="panel-title">Presensi manual tanpa kartu</h2>
-            <p class="help-text">Pilih pelanggaran yang diterapkan sekali saat siswa dicatat Hadir tanpa scan kartu. Aturan ini terpisah dari poin keterlambatan scan biasa.</p>
+            <p class="help-text">Hadir tepat waktu memakai poin master pelanggaran tanpa kartu. Hadir terlambat mengikuti Poin terlambat per kejadian. Poin tidak dijumlah.</p>
             <div class="field" style="margin-top: 12px;">
-                <label for="pelanggaran_hadir_manual_id">Jenis pelanggaran dan poin</label>
+                <label for="pelanggaran_hadir_manual_id">Jenis pelanggaran untuk hadir tepat waktu tanpa kartu</label>
                 <select class="select" id="pelanggaran_hadir_manual_id" name="pelanggaran_hadir_manual_id" required>
                     <option value="">Pilih pelanggaran aktif</option>
                     @foreach ($pilihanPelanggaranManual as $pilihan)
@@ -90,7 +90,7 @@
                     @endforeach
                 </select>
             </div>
-            <p class="help-text">Poin mengikuti master saat presensi baru dicatat. Status masuk dipilih petugas tanpa mencatat jam atau menit keterlambatan. Riwayat lama menyimpan salinan aturan dan poinnya; pengecualian presensi tetap berlaku.</p>
+            <p class="help-text">Setelan berlaku untuk pencatatan baru. Riwayat lama memakai aturan yang tersimpan; pengecualian presensi tetap berlaku.</p>
         </section>
 
         <section class="panel panel-pad feature-section" id="legacy-late-settings" style="margin-top: 18px;">

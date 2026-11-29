@@ -298,6 +298,31 @@ class InputNilaiFilterTest extends TestCase
         $this->assertFalse($sumatif->nilaiSiswa()->exists());
     }
 
+    public function test_tabel_kolektif_menampilkan_kontrol_layar_penuh_hanya_saat_ada_siswa(): void
+    {
+        $d = $this->data();
+        $komponen = [$d['formatif']->id];
+        foreach (range(1, 11) as $nomor) {
+            $komponen[] = $this->komponen($d['mapelA'], 'sumatif', sprintf('Sumatif Harian %02d', $nomor))->id;
+        }
+        foreach (range(2, 32) as $absen) {
+            $this->siswa($d['tahun'], $d['kelasA'], sprintf('Siswa Simulasi %02d', $absen), (string) (26010 + $absen), $absen);
+        }
+
+        $url = route('input-nilai.kolektif', [
+            'tahun_pelajaran_id' => $d['tahun']->id, 'kelas_id' => $d['kelasA']->id,
+            'guru_mata_pelajaran_id' => $d['mapelA']->id, 'semester' => 'ganjil', 'komponen' => $komponen,
+        ]);
+        $respons = $this->actingAs($d['guru'])->get($url)->assertOk()
+            ->assertSee('data-bulk-fullscreen-toggle hidden', false)
+            ->assertSee('Keluar layar penuh')->assertSee('32 siswa')->assertSee('12 komponen');
+        $this->capture('kolektif-lebar', $respons->getContent());
+
+        AnggotaKelas::where('kelas_id', $d['kelasA']->id)->delete();
+        $this->get($url)->assertOk()->assertSee('Belum ada siswa aktif di kelas ini.')
+            ->assertDontSee('data-bulk-fullscreen-toggle hidden', false);
+    }
+
     public function test_kolektif_menolak_batch_tidak_valid_duplikat_atau_yang_sudah_berubah(): void
     {
         $d = $this->data();

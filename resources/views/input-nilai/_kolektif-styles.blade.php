@@ -19,6 +19,9 @@
     .bulk-grade-heading { border-bottom: 1px solid var(--line); }
     .bulk-grade-heading h2 { margin: 0; font-size: 1.1rem; }
     .bulk-grade-heading p { margin: 4px 0 0; color: var(--muted); }
+    .bulk-grade-heading-context { min-width: 0; overflow-wrap: anywhere; }
+    .bulk-grade-heading-actions, [data-bulk-fullscreen-toggle] span { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .bulk-grade-fullscreen-context { display: none; }
     .bulk-grade-scroll { max-height: min(65vh, 600px); overflow: auto; }
     .bulk-grade-table { width: max-content; min-width: 100%; border-spacing: 0; }
     .bulk-grade-table th, .bulk-grade-table td { border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 8px 10px; vertical-align: top; }
@@ -35,6 +38,32 @@
     .bulk-grade-footer > div { min-width: 0; }
     .bulk-grade-footer .error-text { margin: 4px 0 0; }
     .bulk-grade-footer [hidden], .bulk-grade-cell-error[hidden] { display: none !important; }
+
+    body:has([data-bulk-fullscreen]), .app-content:has([data-bulk-fullscreen]) { overflow: hidden; }
+    .bulk-grade-workspace[data-bulk-fullscreen] {
+        position: fixed;
+        inset: 0;
+        z-index: 1000;
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: auto minmax(0, 1fr);
+        width: 100%;
+        height: 100%;
+        margin: 0;
+        border: 0;
+        border-radius: 0;
+        overflow: hidden;
+        background: var(--panel, #fff);
+    }
+    [data-bulk-fullscreen] [data-bulk-form] { display: grid; grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); min-width: 0; min-height: 0; }
+    [data-bulk-fullscreen] .bulk-grade-heading { gap: 6px 12px; padding-block: 10px; }
+    [data-bulk-fullscreen] .bulk-grade-fullscreen-context { display: inline; }
+    [data-bulk-fullscreen] .bulk-grade-scroll { max-height: none; min-height: 0; overscroll-behavior: contain; }
+    [data-bulk-fullscreen] .bulk-grade-table thead th { line-height: 1.35; vertical-align: bottom; }
+    [data-bulk-fullscreen] .bulk-grade-table tbody :is(th, td) { padding-block: 6px; }
+    [data-bulk-fullscreen] .bulk-grade-table td :is(.input, .select) { min-height: 38px; }
+    [data-bulk-fullscreen] .bulk-grade-footer { border-top: 1px solid var(--line); padding-block: 10px; }
+
     @media (max-width: 800px) {
         .bulk-grade-context { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     }

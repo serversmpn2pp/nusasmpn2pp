@@ -101,6 +101,15 @@ class GuruPlTest extends TestCase
         ]);
 
         $this->put(route('rekap-absensi-harian.koreksi.update', $anggota), [
+            'tanggal' => '2026-08-21', 'status_kehadiran' => 'hadir',
+            'status_masuk_manual' => 'tepat_waktu', 'alasan_hadir_manual' => 'tidak_membawa_kartu',
+        ])->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('absensi_siswa', [
+            'siswa_id' => $anggota->siswa_id, 'status_kehadiran' => 'hadir', 'status_masuk' => 'tepat_waktu',
+            'jam_masuk' => null, 'catatan' => null,
+        ]);
+
+        $this->put(route('rekap-absensi-harian.koreksi.update', $anggota), [
             'tanggal' => '2026-08-20',
             'status_kehadiran' => 'izin',
             'catatan' => 'Mencoba mengubah hari lampau.',

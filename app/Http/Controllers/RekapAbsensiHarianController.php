@@ -161,18 +161,15 @@ class RekapAbsensiHarianController extends Controller
 
     public function updateKoreksi(Request $request, AnggotaKelas $anggotaKelas)
     {
-        $koreksiHariIniTerbatas = $this->koreksiHariIniTerbatas($request);
         $data = $request->validate([
             'tanggal' => ['required', 'date'],
             'status_kehadiran' => ['required', Rule::in(['hadir', 'izin', 'sakit', 'alfa'])],
             'jam_masuk' => ['nullable', 'date_format:H:i,H:i:s'],
             'jam_pulang' => ['nullable', 'date_format:H:i,H:i:s'],
-            'catatan' => [$koreksiHariIniTerbatas ? 'required' : 'nullable', 'string', 'max:2000'],
+            'catatan' => ['nullable', 'string', 'max:2000'],
             'alasan_hadir_manual' => ['nullable', Rule::in(array_keys(AbsensiSiswa::ALASAN_HADIR_MANUAL))],
             'status_masuk_manual' => ['nullable', Rule::in(array_keys(AbsensiSiswa::STATUS_MASUK_MANUAL))],
             'hasil_verifikasi_scan' => ['nullable', Rule::in(array_keys(AbsensiSiswa::HASIL_VERIFIKASI_SCAN))],
-        ], [
-            'catatan.required' => 'Catatan koreksi wajib diisi oleh Guru PL.',
         ]);
 
         $tanggal = Carbon::parse($data['tanggal'])->toDateString();

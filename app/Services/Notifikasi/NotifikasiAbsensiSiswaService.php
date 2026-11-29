@@ -41,6 +41,7 @@ class NotifikasiAbsensiSiswaService
                     $parameter + ['absensi_siswa_id' => $absensi->id, 'alasan_hadir_manual' => $absensi->alasan_hadir_manual,
                         'pelanggaran_hadir_manual' => $absensi->aturan_poin_hadir_manual['nama'] ?? null,
                         'status_masuk_manual' => $tanpaJam ? $absensi->status_masuk : null,
+                        'poin_manual_mengikuti_keterlambatan' => $absensi->poinManualMengikutiKeterlambatan(),
                         'menit_terlambat' => $tanpaJam ? null : $absensi->menit_terlambat,
                         'poin_keterlambatan' => $absensi->poin_keterlambatan_terhitung]);
             }

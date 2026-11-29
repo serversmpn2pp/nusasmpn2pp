@@ -33,7 +33,7 @@ class PiketSayaController extends Controller
     ): JsonResponse {
         $data = $request->validate([
             'status_kehadiran' => ['required', Rule::in(['hadir', 'sakit', 'izin'])],
-            'catatan' => ['required', 'string', 'min:3', 'max:500'],
+            'catatan' => ['nullable', 'string', 'max:500'],
             'alasan_hadir_manual' => ['nullable', Rule::in(array_keys(AbsensiSiswa::ALASAN_HADIR_MANUAL))],
             'status_masuk_manual' => ['nullable', Rule::in(array_keys(AbsensiSiswa::STATUS_MASUK_MANUAL))],
             'jam_masuk' => ['nullable', 'date_format:H:i,H:i:s'],
@@ -42,7 +42,7 @@ class PiketSayaController extends Controller
             $request->user(),
             $anggotaKelas,
             $data['status_kehadiran'],
-            $data['catatan'],
+            $data['catatan'] ?? null,
             $data['alasan_hadir_manual'] ?? null,
             $data['jam_masuk'] ?? null,
             $data['status_masuk_manual'] ?? null,

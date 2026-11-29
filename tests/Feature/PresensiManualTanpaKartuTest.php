@@ -18,6 +18,7 @@ use App\Models\PengaturanPoinKeterlambatan;
 use App\Models\PengecualianPresensiSiswa;
 use App\Models\Pengguna;
 use App\Models\Peran;
+use App\Models\RiwayatPerubahanAbsensiSiswa;
 use App\Models\Siswa;
 use App\Models\TahunPelajaran;
 use App\Models\TransaksiPoinSiswa;
@@ -56,13 +57,19 @@ class PresensiManualTanpaKartuTest extends TestCase
     public function test_piket_mencatat_tepat_waktu_tanpa_jam_dan_memberi_poin_sekali_meski_scan_otomatis_nonaktif(): void
     {
         $d = $this->data();
+        $this->aturPoinManual($d, 5);
         $service = app(CatatKehadiranSiswaPiketService::class);
-        $a = $service->catat($d['guru'], $d['anggota'], 'hadir', 'Dikonfirmasi petugas.', 'tidak_membawa_kartu', statusMasukManual: 'tepat_waktu');
+        $a = $service->catat($d['guru'], $d['anggota'], 'hadir', null, 'tidak_membawa_kartu', statusMasukManual: 'tepat_waktu');
         $this->assertNull($a->jam_masuk);
+        $this->assertNull($a->catatan);
         $this->assertSame('tepat_waktu', $a->status_masuk);
         $this->assertSame(0, $a->menit_terlambat);
         $this->assertSame(0, $a->sanksi_manual_menit);
-        $this->assertSame(15, $a->poin_keterlambatan_terhitung);
+        $this->assertSame(5, $a->poin_keterlambatan_terhitung);
+        $riwayat = RiwayatPerubahanAbsensiSiswa::firstOrFail();
+        $this->assertStringContainsString('Hadir tepat waktu', $riwayat->catatan);
+        $this->assertStringContainsString('5 poin', $riwayat->catatan);
+        $this->assertSame($d['guru']->id, $riwayat->dibuat_oleh_pengguna_id);
         Carbon::setTestNow('2026-11-05 08:30:00');
         $service->catat($d['guru'], $d['anggota'], 'hadir', 'Dikonfirmasi petugas.', 'tidak_membawa_kartu', statusMasukManual: 'tepat_waktu');
         app(PoinPresensiOtomatisService::class)->sinkronkanAbsensi($a->fresh());
@@ -71,30 +78,34 @@ class PresensiManualTanpaKartuTest extends TestCase
         $this->assertDatabaseCount('laporan_pembinaan_siswa', 1);
         $this->assertDatabaseHas('laporan_pembinaan_siswa', [
             'jenis_presensi_otomatis' => LaporanPembinaanSiswa::PRESENSI_TANPA_KARTU,
-            'menit_terlambat_tercatat' => null, 'waktu_kejadian' => null, 'total_poin' => 15,
+            'menit_terlambat_tercatat' => null, 'waktu_kejadian' => null, 'total_poin' => 5,
         ]);
-        $this->assertSame(15, (int) TransaksiPoinSiswa::sum('poin'));
+        $this->assertSame(5, (int) TransaksiPoinSiswa::sum('poin'));
         $this->assertDatabaseCount('transaksi_poin_siswa', 1);
         $this->assertSame(2, NotifikasiPengguna::where('kunci_unik', 'like', 'presensi-manual-%')->count());
     }
 
-    public function test_hadir_manual_terlambat_tanpa_durasi_memakai_poin_kartu_bukan_poin_scan(): void
+    public function test_hadir_manual_terlambat_tanpa_durasi_memakai_setelan_terlambat_bukan_poin_kartu(): void
     {
         $d = $this->data();
-        $jenis = JenisPelanggaranSiswa::create(['kode' => 'KARTU_UJI', 'nama' => 'Kartu pelajar hilang', 'tingkat' => 'ringan', 'poin' => 20, 'aktif' => true]);
-        $d['pengaturan']->update(['poin_terlambat' => 80, 'pelanggaran_hadir_manual_id' => $jenis->id]);
+        $this->aturPoinManual($d, 5, 18);
         Carbon::setTestNow('2026-11-05 07:18:01');
-        $a = app(CatatKehadiranSiswaPiketService::class)->catat($d['guru'], $d['anggota'], 'hadir', 'Kartu hilang.', 'kartu_hilang', statusMasukManual: 'terlambat');
+        $this->withToken($d['guru']->createToken('Tes piket', ['mobile'])->plainTextToken)
+            ->patchJson(route('api.v1.piket-saya.kehadiran.update', $d['anggota']), [
+                'status_kehadiran' => 'hadir', 'status_masuk_manual' => 'terlambat', 'alasan_hadir_manual' => 'kartu_hilang',
+            ])->assertOk()->assertJsonPath('data.status_masuk', 'terlambat');
+        $a = AbsensiSiswa::firstOrFail();
         $this->assertNull($a->jam_masuk);
         $this->assertSame('terlambat', $a->status_masuk);
         $this->assertSame(0, $a->menit_terlambat);
         $this->assertSame('Durasi tidak tercatat', $a->labelDurasiTerlambat());
-        $this->assertSame(20, $a->poin_keterlambatan_terhitung);
-        $this->assertStringContainsString('20 poin', $a->catatanKehadiran());
+        $this->assertSame(18, $a->poin_keterlambatan_terhitung);
+        $this->assertStringContainsString('18 poin sesuai aturan keterlambatan', $a->catatanKehadiran());
         $this->assertStringContainsString('Kartu pelajar hilang', $a->catatanKehadiran());
-        $this->assertSame(20, (int) TransaksiPoinSiswa::sum('poin'));
+        $this->assertSame(18, (int) TransaksiPoinSiswa::sum('poin'));
 
         $filter = ['tanggal' => '2026-11-05', 'status' => 'terlambat'];
+        $this->app['auth']->forgetGuards();
         $this->withToken($d['admin']->createToken('Tes rekap', ['mobile'])->plainTextToken)
             ->getJson(route('api.v1.rekap-presensi-siswa.index', $filter))
             ->assertOk()->assertJsonPath('data.ringkasan.terlambat', 1)
@@ -123,18 +134,30 @@ class PresensiManualTanpaKartuTest extends TestCase
     public function test_koreksi_admin_dari_api_dan_web_memakai_aturan_sama_tanpa_poin_ganda(): void
     {
         $d = $this->data();
+        $this->aturPoinManual($d, 5);
+        $d['pengaturan']->update(['aktif' => true, 'otomatis_langsung' => true, 'berlaku_mulai' => '2026-11-05']);
         $payload = $this->payloadManual('tepat_waktu') + ['alasan_hadir_manual' => 'kartu_hilang', 'sanksi_manual_menit' => 5, 'poin_keterlambatan_terhitung' => 0];
+        unset($payload['catatan']);
         $this->withToken($d['admin']->createToken('Tes presensi')->plainTextToken)
             ->patchJson(route('api.v1.rekap-presensi-siswa.update', $d['anggota']), $payload)->assertOk();
-        $this->actingAs($d['admin'])->put(route('rekap-absensi-harian.koreksi.update', $d['anggota']), $payload)
+        $this->assertSame(5, (int) TransaksiPoinSiswa::sum('poin'));
+        $late = array_replace($payload, ['status_masuk_manual' => 'terlambat', 'catatan' => '']);
+        $url = route('rekap-absensi-harian.koreksi.update', $d['anggota']);
+        $this->actingAs($d['admin'], 'web')->put($url, $late)
             ->assertRedirect()->assertSessionHasNoErrors();
+        $this->put($url, $late)->assertRedirect()->assertSessionHasNoErrors();
         $a = AbsensiSiswa::firstOrFail();
         $this->assertNull($a->jam_masuk);
-        $this->assertSame('tepat_waktu', $a->status_masuk);
+        $this->assertNull($a->catatan);
+        $this->assertSame('terlambat', $a->status_masuk);
         $this->assertSame(0, $a->menit_terlambat);
         $this->assertSame(15, $a->poin_keterlambatan_terhitung);
         $this->assertSame('kartu_hilang', $a->alasan_hadir_manual);
-        $this->assertDatabaseCount('transaksi_poin_siswa', 1);
+        $this->assertDatabaseCount('laporan_pembinaan_siswa', 1);
+        $this->assertDatabaseCount('transaksi_poin_siswa', 2);
+        $this->assertSame(15, (int) TransaksiPoinSiswa::sum('poin'));
+        $this->put($url, $payload)->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertSame(5, (int) TransaksiPoinSiswa::sum('poin'));
     }
 
     public function test_perubahan_menjadi_sakit_membatalkan_poin_dan_membersihkan_penanda_manual(): void
@@ -324,19 +347,40 @@ class PresensiManualTanpaKartuTest extends TestCase
         $this->assertSame(10, $a->poin_keterlambatan_terhitung);
         $this->assertSame('Tidak membawa kartu', $a->aturan_poin_hadir_manual['nama']);
         $jenis->update(['poin' => 25, 'nama' => 'Kartu belum dipindai']);
+        $d['pengaturan']->update(['poin_terlambat' => 42]);
         app(PoinPresensiOtomatisService::class)->sinkronkanAbsensi($a);
         $this->assertSame(10, $a->fresh()->poin_keterlambatan_terhitung);
         $this->assertStringContainsString('Tidak membawa kartu', $a->fresh()->keteranganSanksiManual());
         $this->assertDatabaseCount('transaksi_poin_siswa', 1);
         Carbon::setTestNow('2026-11-12 06:55:00');
         $baru = $service->catat($d['guru'], $d['anggota'], 'hadir', 'Dicatat petugas.', 'kartu_hilang', statusMasukManual: 'terlambat');
-        $this->assertSame(25, $baru->poin_keterlambatan_terhitung);
+        $this->assertSame(42, $baru->poin_keterlambatan_terhitung);
         $this->assertSame('Kartu belum dipindai', $baru->aturan_poin_hadir_manual['nama']);
-        $this->assertSame(35, $d['pengaturan']->fresh()->poin_terlambat);
+        $this->assertSame(35, $a->fresh()->aturan_poin_hadir_manual['poin_terlambat']);
         $this->assertSame(2, TransaksiPoinSiswa::count());
         $pesan = NotifikasiPengguna::where('kunci_unik', 'like', 'presensi-manual-%')->latest('id')->firstOrFail();
         $this->assertStringContainsString('Kartu belum dipindai', $pesan->pesan);
         $this->assertStringContainsString('Kartu belum dipindai', app(IsiPushNotifikasiService::class)->untuk($pesan)['body']);
+        $this->assertStringContainsString('42 poin sesuai aturan keterlambatan', app(IsiPushNotifikasiService::class)->untuk($pesan)['body']);
+        Carbon::setTestNow('2026-11-19 06:55:00');
+        $tepat = $service->catat($d['guru'], $d['anggota'], 'hadir', null, 'tidak_membawa_kartu', statusMasukManual: 'tepat_waktu');
+        $this->assertSame(25, $tepat->poin_keterlambatan_terhitung);
+    }
+
+    public function test_pemrosesan_ulang_riwayat_flat_tidak_mengubah_poin_lama(): void
+    {
+        $d = $this->data();
+        $this->aturPoinManual($d, 5);
+        $piket = app(CatatKehadiranSiswaPiketService::class);
+        $a = $piket->catat($d['guru'], $d['anggota'], 'hadir', null, 'tidak_membawa_kartu', statusMasukManual: 'tepat_waktu');
+        $snapshotLama = $a->aturan_poin_hadir_manual;
+        unset($snapshotLama['poin_terlambat']);
+        $a->update(['status_masuk' => 'terlambat', 'aturan_poin_hadir_manual' => $snapshotLama]);
+
+        app(PoinPresensiOtomatisService::class)->sinkronkanAbsensi($a);
+        $this->assertSame(5, $a->fresh()->poin_keterlambatan_terhitung);
+        $this->assertArrayNotHasKey('poin_terlambat', $a->fresh()->aturan_poin_hadir_manual);
+        $this->assertDatabaseCount('transaksi_poin_siswa', 1);
     }
 
     public function test_migrasi_membekukan_riwayat_manual_lama_tanpa_mengubah_transaksi(): void
@@ -378,10 +422,14 @@ class PresensiManualTanpaKartuTest extends TestCase
     public function test_api_menolak_alasan_tidak_valid_dan_akun_siswa_atau_orang_tua_tidak_bisa_mencatat(): void
     {
         $d = $this->data();
+        $this->aturPoinManual($d, 5);
         $this->withToken($d['guru']->createToken('Tes piket')->plainTextToken)
             ->getJson(route('api.v1.piket-saya.index'))->assertOk()
             ->assertJsonCount(3, 'data.aturan_hadir_manual.alasan')
             ->assertJsonPath('data.aturan_hadir_manual.pilih_status_masuk', true)
+            ->assertJsonPath('data.aturan_hadir_manual.catatan_tanpa_kartu_opsional', true)
+            ->assertJsonPath('data.aturan_hadir_manual.poin', 5)
+            ->assertJsonPath('data.aturan_hadir_manual.poin_terlambat', 15)
             ->assertJsonPath('data.aturan_hadir_manual.alasan.0.kode', 'tidak_membawa_kartu')
             ->assertJsonPath('data.aturan_hadir_manual.alasan.1.kode', 'kartu_hilang');
         foreach (['bebas_sanksi', 'input_manual_petugas'] as $alasan) {
@@ -392,6 +440,9 @@ class PresensiManualTanpaKartuTest extends TestCase
         $this->patchJson(route('api.v1.piket-saya.kehadiran.update', $d['anggota']), [
             'status_kehadiran' => 'hadir', 'catatan' => 'Dikonfirmasi.', 'alasan_hadir_manual' => 'tidak_membawa_kartu',
         ])->assertUnprocessable()->assertJsonValidationErrors('status_masuk_manual');
+        $this->patchJson(route('api.v1.piket-saya.kehadiran.update', $d['anggota']), [
+            'status_kehadiran' => 'sakit', 'status_masuk_manual' => 'tepat_waktu',
+        ])->assertUnprocessable()->assertJsonValidationErrors('catatan');
         foreach ([$d['akunSiswa'], $d['orangTua']] as $akun) {
             $this->withToken($akun->createToken('Tes akses')->plainTextToken)
                 ->patchJson(route('api.v1.rekap-presensi-siswa.update', $d['anggota']), $this->payload())->assertForbidden();
@@ -413,6 +464,8 @@ class PresensiManualTanpaKartuTest extends TestCase
         $this->app['auth']->forgetGuards();
         $this->withToken($d['guru']->createToken('Tes piket', ['mobile'])->plainTextToken)
             ->patchJson($piket, $data)->assertUnprocessable()->assertJsonValidationErrors('jam_masuk');
+        $this->patchJson($piket, array_replace($data, ['catatan' => '', 'jam_masuk' => '07:15']))
+            ->assertUnprocessable()->assertJsonValidationErrors('catatan');
         $this->patchJson($piket, $data + ['jam_masuk' => '07:15'])->assertOk()->assertJsonPath('data.perlu_verifikasi_scan', true);
         $this->patchJson($piket, ['status_kehadiran' => 'hadir', 'catatan' => 'Mencoba menetapkan sanksi.'])->assertForbidden();
         $anggota = $d['anggota'];
@@ -470,7 +523,10 @@ class PresensiManualTanpaKartuTest extends TestCase
         $this->assertTrue($absensi->menungguVerifikasiScan());
         $hasil = $this->payloadManual('tepat_waktu') + ['hasil_verifikasi_scan' => 'kartu_hilang'];
         $url = route('api.v1.rekap-presensi-siswa.update', $d['anggota']);
-        $this->withToken($d['admin']->createToken('Tes verifikasi', ['mobile'])->plainTextToken)->patchJson($url, $hasil)
+        $this->withToken($d['admin']->createToken('Tes verifikasi', ['mobile'])->plainTextToken)
+            ->patchJson($url, array_replace($hasil, ['catatan' => '']))->assertUnprocessable()->assertJsonValidationErrors('catatan');
+        $this->assertTrue($absensi->fresh()->menungguVerifikasiScan());
+        $this->patchJson($url, $hasil)
             ->assertOk()->assertJsonPath('data.perlu_verifikasi_scan', false)
             ->assertJsonPath('data.menit_terlambat', 0)->assertJsonPath('data.status_masuk', 'tepat_waktu');
         $this->patchJson($url, $hasil)->assertUnprocessable();
@@ -520,6 +576,12 @@ class PresensiManualTanpaKartuTest extends TestCase
     private function payload(): array
     {
         return ['tanggal' => '2026-11-05', 'status_kehadiran' => 'hadir', 'jam_masuk' => '06:55:00', 'catatan' => 'Dikonfirmasi petugas sekolah.'];
+    }
+
+    private function aturPoinManual(array $d, int $poinKartu, int $poinTerlambat = 15): void
+    {
+        $jenis = JenisPelanggaranSiswa::create(['kode' => 'KARTU_UJI', 'nama' => 'Aturan kartu uji', 'tingkat' => 'ringan', 'poin' => $poinKartu, 'aktif' => true]);
+        $d['pengaturan']->update(['pelanggaran_hadir_manual_id' => $jenis->id, 'poin_terlambat' => $poinTerlambat]);
     }
 
     private function payloadManual(string $status): array
