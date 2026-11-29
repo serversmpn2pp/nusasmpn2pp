@@ -46,6 +46,10 @@
         document.addEventListener('submit', event => {
             const form = event.target;
             if (form === gradeForm) {
+                if (gradeForm.hasAttribute('data-grade-cbt')) {
+                    const changedRows = new Set(fields.filter(field => field.value !== field.dataset.savedValue).map(field => field.closest('tr')));
+                    fields.forEach(field => { field.disabled = !changedRows.has(field.closest('tr')); });
+                }
                 leaving = true;
                 return;
             }
@@ -82,6 +86,11 @@
             event.preventDefault();
             event.returnValue = '';
         });
-        window.addEventListener('pageshow', () => { leaving = false; resetBusy(); refreshStatus(); });
+        window.addEventListener('pageshow', () => {
+            if (gradeForm?.hasAttribute('data-grade-cbt')) fields.forEach(field => { field.disabled = false; });
+            leaving = false;
+            resetBusy();
+            refreshStatus();
+        });
     })();
 </script>

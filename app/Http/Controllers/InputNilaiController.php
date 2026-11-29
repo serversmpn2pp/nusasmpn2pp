@@ -9,6 +9,7 @@ use App\Models\NilaiSiswa;
 use App\Models\PublikasiNilaiSiswa;
 use App\Models\TahunPelajaran;
 use App\Services\Nilai\InputNilaiService;
+use App\Services\Nilai\NilaiPenggantiCbtService;
 use App\Services\Nilai\PublikasiNilaiService;
 use App\Services\Nilai\StsManualService;
 use App\Support\FilterInputNilai;
@@ -19,7 +20,7 @@ class InputNilaiController extends Controller
 {
     public function __construct(private InputNilaiService $inputNilai) {}
 
-    public function index(Request $request, PublikasiNilaiService $layananPublikasi)
+    public function index(Request $request, PublikasiNilaiService $layananPublikasi, NilaiPenggantiCbtService $pengganti)
     {
         $request->validate(['komponen_nilai_id' => ['nullable', 'integer', 'min:1']]);
         $komponenNilaiId = old('komponen_nilai_id', $request->input('komponen_nilai_id'));
@@ -102,6 +103,11 @@ class InputNilaiController extends Controller
             $stsManual = app(StsManualService::class)->respons(app(StsManualService::class)->konteks($komponenDipilih, $anggotaKelas, $nilaiTersimpan));
         }
 
+        $konteksCbt = $komponenDipilih ? $pengganti->konteks($komponenDipilih, $anggotaKelas) : null;
+        $alasanKunciCbt = $konteksCbt === null ? collect() : $anggotaKelas->mapWithKeys(fn (AnggotaKelas $anggota) => [
+            $anggota->siswa_id => $pengganti->alasanTerkunci($konteksCbt, $anggota->siswa_id, $nilaiTersimpan->get($anggota->siswa_id)),
+        ]);
+
         return view('input-nilai.index', compact(
             'daftarKomponenNilai',
             'komponenNilaiId',
@@ -120,6 +126,8 @@ class InputNilaiController extends Controller
             'tahunPelajaran',
             'kelas',
             'stsManual',
+            'konteksCbt',
+            'alasanKunciCbt',
         ));
     }
 

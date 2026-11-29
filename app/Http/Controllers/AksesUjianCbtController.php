@@ -556,6 +556,10 @@ class AksesUjianCbtController extends Controller
         $peserta->loadMissing(['ujianCbt', 'sesiUjianCbt']);
         $ujian = $peserta->ujianCbt;
 
+        if ($peserta->status_susulan === PesertaUjianCbt::TANPA_SUSULAN_CBT) {
+            throw ValidationException::withMessages(['ujian' => 'Panitia menetapkan peserta ini tanpa susulan CBT.']);
+        }
+
         if (! in_array($peserta->status, ['aktif', 'sedang_mengerjakan'], true)) {
             throw ValidationException::withMessages([
                 'ujian' => 'Status peserta tidak aktif untuk mengikuti ujian.',

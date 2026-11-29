@@ -364,7 +364,7 @@ class RaporStsTest extends TestCase
         $this->assertSame(45.0, $laporan['baris'][1]['rata']);
     }
 
-    public function test_koreksi_input_nilai_cbt_mengubah_rapor_cetak_leger_dan_ranking_tanpa_mengubah_jawaban(): void
+    public function test_input_nilai_tidak_dapat_menimpa_hasil_cbt_pada_rapor_dan_leger(): void
     {
         $d = $this->fondasi();
         $komponen = $this->terapkanNilaiFondasi($d);
@@ -374,33 +374,121 @@ class RaporStsTest extends TestCase
             'komponen_nilai_id' => $komponen->id,
             'nilai' => [$d['anggota'][0]->siswa_id => '80,25', $d['anggota'][1]->siswa_id => '91,50'],
             'catatan' => [$d['anggota'][0]->siswa_id => 'Koreksi guru setelah ujian.'],
-        ])->assertSessionHasNoErrors()->assertRedirect();
+        ])->assertSessionHasErrors('nilai.'.$d['anggota'][0]->siswa_id)->assertRedirect();
 
         $laporan = app(RaporStsService::class)->bangun($d['kegiatan'], $d['kelas']);
-        $this->assertSame([80.25, 91.5], $laporan['baris']->pluck('rata')->all());
-        $this->assertSame('Baik', $laporan['baris'][0]['nilai'][0]['keterangan']);
-        $this->assertSame('Sangat Baik', $laporan['baris'][1]['nilai'][0]['keterangan']);
+        $this->assertSame([100.0, 0.0], $laporan['baris']->pluck('rata')->all());
         $leger = app(LegerStsService::class)->bangun($d['kegiatan'], $d['kelas']);
-        $this->assertSame(2, $leger['baris']->firstWhere('anggota.id', $d['anggota'][0]->id)['ranking']);
-        $this->assertSame(1, $leger['baris']->first()['ranking']);
-        $this->assertSame($d['anggota'][1]->id, $leger['baris']->first()['anggota']->id);
-        $this->assertSame(85.88, $leger['ringkasan']['rata_kelas']);
-        $this->assertSame(85.88, $leger['statistik_mapel'][0]['rata']);
-        $tingkat = app(LegerStsService::class)->bangunTingkat($d['kegiatan'], collect([$d['kelas']]), 9);
-        $this->assertSame([91.5, 80.25], $tingkat['baris']->pluck('rata_leger')->all());
-        $this->assertSame($d['anggota'][1]->id, $tingkat['baris']->first()['anggota']->id);
+        $this->assertSame($d['anggota'][0]->id, $leger['baris']->first()['anggota']->id);
+        $this->assertSame(50.0, $leger['ringkasan']['rata_kelas']);
         $this->assertSame($jawabanAsli, $d['peserta']->map(fn ($p) => $p->jawabanPesertaUjianCbt()->get()->toArray())->all());
+        $this->assertDatabaseCount('riwayat_nilai_pengganti_cbt', 0);
+    }
 
-        $this->simpanPeriode($d);
-        $this->put(route('rapor-sts.kehadiran', [$d['kegiatan'], $d['kelas']]), $this->payload($d))->assertSessionHasNoErrors();
-        $this->get(route('rapor-sts.index', ['kegiatan_id' => $d['kegiatan']->id, 'kelas_id' => $d['kelas']->id]))
-            ->assertOk()->assertViewHas('laporan', fn ($r) => $r['baris']->pluck('rata')->all() === [80.25, 91.5]);
-        $this->get(route('rapor-sts.cetak', [$d['kegiatan'], $d['kelas']]))->assertOk()
-            ->assertSee('80,25')->assertSee('91,50')->assertDontSeeText('DRAF PRATINJAU');
-        $this->get(route('leger-sts.penghargaan', [
-            'cakupan' => 'kelas', 'kegiatan_id' => $d['kegiatan']->id, 'kelas_id' => $d['kelas']->id,
-            'kategori' => 'mapel', 'mapel_id' => $d['mapel']->id, 'batas' => 1,
-        ]))->assertOk()->assertViewHas('penghargaan', fn ($p) => $p['kandidat']->first()['anggota']->id === $d['anggota'][1]->id);
+    public function test_nilai_pengganti_cbt_dikunci_sebelum_jadwal_lewat_dan_selama_menunggu_susulan(): void
+    {
+        $d = $this->fondasi();
+        $this->tidakMengikuti($d);
+        $komponen = $this->hubungkanKomponenStsFondasi($d);
+        $guru = $this->akunGuru($d['guru'], 'guru_mapel');
+        $id = $d['anggota'][1]->siswa_id;
+        $query = ['komponen_nilai_id' => $komponen->id];
+        $masukan = [...$query, 'nilai' => [$id => 85], 'catatan' => [$id => 'Nilai tugas pengganti.']];
+        $this->actingAs($guru)->withToken($guru->createToken('Android uji', ['mobile'])->plainTextToken);
+
+        foreach (['06:59:59', '07:30:00', '08:00:00'] as $jam) {
+            Carbon::setTestNow('2026-09-15 '.$jam);
+            $respons = $this->get(route('input-nilai.index', $query))->assertOk()->assertSeeText('Jadwal CBT belum berakhir.')
+                ->assertDontSee('name="nilai['.$id.']"', false)->assertDontSeeText('Simpan nilai pengganti');
+            if ($jam === '07:30:00') {
+                $this->captureInputNilaiCbt('exam-locked', $respons->getContent());
+            }
+            $this->getJson(route('api.v1.input-nilai.index', $query))->assertOk()
+                ->assertJsonPath('data.hak_akses.dapat_input', false)
+                ->assertJsonPath('data.hak_akses.dapat_input_nilai_pengganti', false)
+                ->assertJsonPath('data.siswa.1.dapat_input_nilai', false);
+            $this->post(route('input-nilai.store'), $masukan)->assertSessionHasErrors('nilai.'.$id);
+            $this->postJson(route('api.v1.input-nilai.store'), $masukan)->assertUnprocessable()->assertJsonValidationErrors('nilai.'.$id);
+        }
+
+        Carbon::setTestNow('2026-09-15 08:01:00');
+        foreach (['menunggu_jadwal', 'dijadwalkan', 'dibatalkan'] as $status) {
+            $d['peserta'][1]->update(['status_susulan' => $status]);
+            $this->postJson(route('api.v1.input-nilai.store'), $masukan)->assertUnprocessable()->assertJsonValidationErrors('nilai.'.$id);
+        }
+        $this->assertDatabaseCount('nilai_siswa', 0);
+    }
+
+    public function test_panitia_memutuskan_tanpa_susulan_dan_android_hanya_mengisi_siswa_yang_memenuhi_syarat(): void
+    {
+        $d = $this->fondasi();
+        $this->tidakMengikuti($d);
+        $komponen = $this->hubungkanKomponenStsFondasi($d);
+        $d['peserta'][1]->update(['status_susulan' => 'menunggu_jadwal']);
+        $jadwal = $d['ujian']->jadwalUjianCbt()->firstOrFail();
+        $url = route('ujian-terpusat.susulan.tanpa-cbt', [$d['kegiatan'], $jadwal]);
+        $keputusan = ['peserta_tanpa_susulan_id' => $d['peserta'][1]->id, 'alasan_tanpa_susulan' => 'Penilaian pengganti disetujui panitia.'];
+        $guru = $this->akunGuru($d['guru'], 'guru_mapel');
+        $this->actingAs($guru)->post($url, $keputusan)->assertForbidden();
+        $this->actingAs($d['admin'])->get(route('ujian-terpusat.pelaksanaan-nilai.index', $d['kegiatan']))
+            ->assertOk()->assertSeeText('Tetapkan tanpa susulan CBT');
+        $this->post($url, [...$keputusan, 'peserta_tanpa_susulan_id' => $d['peserta'][0]->id])
+            ->assertSessionHasErrors('peserta_tanpa_susulan_id');
+        $this->post($url, $keputusan)->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('peserta_ujian_cbt', [
+            'id' => $d['peserta'][1]->id, 'status_susulan' => PesertaUjianCbt::TANPA_SUSULAN_CBT,
+            'status_kehadiran_ujian' => 'sakit', 'susulan_ditetapkan_oleh_pengguna_id' => $d['admin']->id,
+        ]);
+
+        $id = $d['anggota'][1]->siswa_id;
+        $idIkut = $d['anggota'][0]->siswa_id;
+        $query = ['komponen_nilai_id' => $komponen->id];
+        $this->actingAs($guru)->withToken($guru->createToken('Android uji', ['mobile'])->plainTextToken);
+        $respons = $this->get(route('input-nilai.index', $query))->assertOk()->assertSeeText('Simpan nilai pengganti')
+            ->assertSee('name="nilai['.$id.']"', false)->assertDontSee('name="nilai['.$idIkut.']"', false);
+        $this->captureInputNilaiCbt('exam-replacement', $respons->getContent());
+        $this->getJson(route('api.v1.input-nilai.index', $query))->assertOk()
+            ->assertJsonPath('data.hak_akses.dapat_input', false)
+            ->assertJsonPath('data.hak_akses.dapat_input_nilai_pengganti', true)
+            ->assertJsonPath('data.siswa.0.dapat_input_nilai', false)
+            ->assertJsonPath('data.siswa.1.dapat_input_nilai', true);
+
+        $simpan = route('api.v1.input-nilai.store');
+        $this->postJson($simpan, [...$query, 'nilai' => [$id => 0]])
+            ->assertUnprocessable()->assertJsonValidationErrors('catatan.'.$id);
+        $masukan = [...$query, 'nilai' => [$id => 0], 'catatan' => [$id => 'Ujian pengganti di kelas.']];
+        $this->postJson($simpan, [...$masukan, 'nilai' => [$id => 0, $idIkut => 90]])
+            ->assertUnprocessable()->assertJsonValidationErrors('nilai.'.$idIkut);
+        $this->assertDatabaseCount('nilai_siswa', 0);
+        $this->assertDatabaseCount('riwayat_nilai_pengganti_cbt', 0);
+        $this->postJson($simpan, $masukan)->assertOk();
+        $this->postJson($simpan, $masukan)->assertOk();
+        $this->assertDatabaseCount('nilai_siswa', 1);
+        $this->assertDatabaseCount('riwayat_nilai_pengganti_cbt', 1);
+        $this->assertDatabaseHas('nilai_siswa', ['siswa_id' => $id, 'nilai' => 0]);
+    }
+
+    public function test_nilai_pengganti_ditolak_jika_ada_bukti_pengerjaan_meski_status_absen(): void
+    {
+        $d = $this->fondasi();
+        $komponen = $this->hubungkanKomponenStsFondasi($d);
+        $id = $d['anggota'][1]->siswa_id;
+        $d['peserta'][1]->update(['status' => 'aktif', 'status_kehadiran_ujian' => 'sakit']);
+        $masukan = ['komponen_nilai_id' => $komponen->id, 'nilai' => [$id => 80], 'catatan' => [$id => 'Tugas pengganti.']];
+        $this->actingAs($d['admin'])->post(route('input-nilai.store'), $masukan)->assertSessionHasErrors('nilai.'.$id);
+        $d['peserta'][1]->jawabanPesertaUjianCbt()->delete();
+        $d['peserta'][1]->update(['waktu_mulai' => '2026-09-15 07:05:00']);
+        $this->post(route('input-nilai.store'), $masukan)->assertSessionHasErrors('nilai.'.$id);
+        $this->assertDatabaseCount('nilai_siswa', 0);
+    }
+
+    private function captureInputNilaiCbt(string $nama, string $html): void
+    {
+        if (getenv('NUSA_CAPTURE_NILAI_UI')) {
+            $dir = storage_path('framework/testing/input-nilai');
+            File::ensureDirectoryExists($dir);
+            File::put($dir.'/'.$nama.'.html', $html);
+        }
     }
 
     public function test_nilai_input_manual_siswa_tidak_ikut_cbt_muncul_di_rapor_cetak_dan_leger(): void
@@ -416,20 +504,25 @@ class RaporStsTest extends TestCase
         $guru = $this->akunGuru($d['guru'], 'guru_mapel');
         $this->actingAs($guru)->post(route('input-nilai.store'), [
             'komponen_nilai_id' => $komponen->id,
-            'nilai' => [$d['anggota'][0]->siswa_id => '80,25', $d['anggota'][1]->siswa_id => '91,50'],
+            'nilai' => [$d['anggota'][1]->siswa_id => '91,50'],
             'catatan' => [$d['anggota'][1]->siswa_id => 'Nilai tugas pengganti STS.'],
         ])->assertSessionHasNoErrors()->assertRedirect();
         $r = app(RaporStsService::class)->bangun($d['kegiatan'], $d['kelas']);
-        $this->assertSame([80.25, 91.5], $r['baris']->pluck('rata')->all());
+        $this->assertSame([100.0, 91.5], $r['baris']->pluck('rata')->all());
         $this->assertFalse($r['baris'][1]['nilai'][0]['dapat_dikecualikan']);
         $this->assertSame('Sangat Baik', $r['baris'][1]['nilai'][0]['keterangan']);
         $leger = app(LegerStsService::class)->bangun($d['kegiatan'], $d['kelas']);
-        $this->assertSame($d['anggota'][1]->id, $leger['baris']->first()['anggota']->id);
+        $this->assertSame($d['anggota'][0]->id, $leger['baris']->first()['anggota']->id);
         $this->assertSame(1, $leger['baris']->first()['ranking']);
-        $this->assertSame(85.88, $leger['ringkasan']['rata_kelas']);
-        $this->assertSame(85.88, $leger['statistik_mapel'][0]['rata']);
+        $this->assertSame(95.75, $leger['ringkasan']['rata_kelas']);
+        $this->assertSame(95.75, $leger['statistik_mapel'][0]['rata']);
         $tingkat = app(LegerStsService::class)->bangunTingkat($d['kegiatan'], collect([$d['kelas']]), 9);
-        $this->assertSame([91.5, 80.25], $tingkat['baris']->pluck('rata_leger')->all());
+        $this->assertSame([100.0, 91.5], $tingkat['baris']->pluck('rata_leger')->all());
+        $this->assertDatabaseHas('riwayat_nilai_pengganti_cbt', [
+            'komponen_nilai_id' => $komponen->id, 'siswa_id' => $d['anggota'][1]->siswa_id,
+            'peserta_ujian_cbt_id' => $d['peserta'][1]->id, 'dicatat_oleh_pengguna_id' => $guru->id,
+            'nilai_sebelum' => null, 'nilai_sesudah' => 91.5, 'alasan' => 'Nilai tugas pengganti STS.',
+        ]);
         $this->assertSame($pesertaAsli, $d['peserta'][1]->fresh()->toArray());
         $this->assertSame($jawabanAsli, $d['peserta']->map(fn ($p) => $p->jawabanPesertaUjianCbt()->get()->toArray())->all());
         $this->assertNull($d['peserta'][1]->fresh()->nilai_diterapkan_pada);
@@ -439,7 +532,7 @@ class RaporStsTest extends TestCase
         $this->simpanPeriode($d);
         $this->put(route('rapor-sts.kehadiran', [$d['kegiatan'], $d['kelas']]), $this->payload($d))->assertSessionHasNoErrors();
         $this->get(route('rapor-sts.index', ['kegiatan_id' => $d['kegiatan']->id, 'kelas_id' => $d['kelas']->id]))
-            ->assertOk()->assertViewHas('laporan', fn ($r) => $r['baris']->pluck('rata')->all() === [80.25, 91.5]);
+            ->assertOk()->assertViewHas('laporan', fn ($r) => $r['baris']->pluck('rata')->all() === [100.0, 91.5]);
         $this->get(route('rapor-sts.cetak', [$d['kegiatan'], $d['kelas'], 'anggota_id' => $d['anggota'][1]->id]))
             ->assertOk()->assertSee('91,50')->assertDontSeeText('Tidak mengikuti STS')
             ->assertDontSeeText('DRAF PRATINJAU');
@@ -472,9 +565,11 @@ class RaporStsTest extends TestCase
         $komponen = $this->hubungkanKomponenStsFondasi($d);
         $d['peserta'][1]->jawabanPesertaUjianCbt()->delete();
         $d['peserta'][1]->delete();
+        NilaiSiswa::create(['komponen_nilai_id' => $komponen->id, 'siswa_id' => $d['anggota'][1]->siswa_id, 'nilai' => 88.5]);
         $this->actingAs($d['admin'])->post(route('input-nilai.store'), [
-            'komponen_nilai_id' => $komponen->id, 'nilai' => [$d['anggota'][1]->siswa_id => '88,50'],
-        ])->assertSessionHasNoErrors();
+            'komponen_nilai_id' => $komponen->id, 'nilai' => [$d['anggota'][1]->siswa_id => '95'],
+            'catatan' => [$d['anggota'][1]->siswa_id => 'Perubahan tanpa data peserta.'],
+        ])->assertSessionHasErrors('nilai.'.$d['anggota'][1]->siswa_id);
         $r = app(RaporStsService::class)->bangun($d['kegiatan'], $d['kelas']);
         $this->assertSame(88.5, $r['baris'][1]['rata']);
         $this->assertSame('Baik', $r['baris'][1]['nilai'][0]['keterangan']);
@@ -537,6 +632,7 @@ class RaporStsTest extends TestCase
         $pengecualianAsli = PengecualianRaporSts::firstOrFail()->toArray();
         $this->post(route('input-nilai.store'), [
             'komponen_nilai_id' => $komponen->id, 'nilai' => [$d['anggota'][1]->siswa_id => '75,50'],
+            'catatan' => [$d['anggota'][1]->siswa_id => 'Hasil tugas pengganti.'],
         ])->assertSessionHasNoErrors();
         $r = app(RaporStsService::class)->bangun($d['kegiatan'], $d['kelas']);
         $this->assertSame(75.5, $r['baris'][1]['rata']);
@@ -551,14 +647,13 @@ class RaporStsTest extends TestCase
             ->assertOk()->assertSee('75,50')->assertDontSeeText('Tidak mengikuti STS');
     }
 
-    public function test_nilai_diterapkan_yang_dikosongkan_tidak_kembali_ke_skor_asli_dan_bisa_diisi_ulang(): void
+    public function test_nilai_diterapkan_yang_dikosongkan_sebelum_penguncian_tidak_kembali_ke_skor_asli(): void
     {
         $d = $this->fondasi();
         $komponen = $this->terapkanNilaiFondasi($d);
-        $this->actingAs($d['admin'])->post(route('input-nilai.store'), [
-            'komponen_nilai_id' => $komponen->id,
-            'nilai' => [$d['anggota'][0]->siswa_id => '0', $d['anggota'][1]->siswa_id => ''],
-        ])->assertSessionHasNoErrors();
+        $this->actingAs($d['admin']);
+        $komponen->nilaiSiswa()->where('siswa_id', $d['anggota'][0]->siswa_id)->update(['nilai' => 0]);
+        $komponen->nilaiSiswa()->where('siswa_id', $d['anggota'][1]->siswa_id)->delete();
         $laporan = app(RaporStsService::class)->bangun($d['kegiatan'], $d['kelas']);
         $this->assertSame(0.0, $laporan['baris'][0]['rata']);
         $this->assertNull($laporan['baris'][1]['rata']);
@@ -574,10 +669,10 @@ class RaporStsTest extends TestCase
 
         $this->post(route('input-nilai.store'), [
             'komponen_nilai_id' => $komponen->id,
-            'nilai' => [$d['anggota'][0]->siswa_id => '0', $d['anggota'][1]->siswa_id => '87,65'],
-        ])->assertSessionHasNoErrors();
+            'nilai' => [$d['anggota'][1]->siswa_id => '87,65'],
+        ])->assertSessionHasErrors('nilai.'.$d['anggota'][1]->siswa_id);
         $laporan = app(RaporStsService::class)->bangun($d['kegiatan'], $d['kelas']);
-        $this->assertSame([0.0, 87.65], $laporan['baris']->pluck('rata')->all());
+        $this->assertSame([0.0, null], $laporan['baris']->pluck('rata')->all());
         $this->assertNull($d['peserta'][1]->fresh()->nilai_siswa_id);
         $komponen->update(['aktif' => false]);
         $laporan = app(RaporStsService::class)->bangun($d['kegiatan'], $d['kelas']);
@@ -1610,7 +1705,7 @@ class RaporStsTest extends TestCase
         GuruMataPelajaran::create(['tahun_pelajaran_id' => $tahun->id, 'kelas_id' => $kelas->id, 'mata_pelajaran_id' => $mapel->id, 'pegawai_id' => $guru->id, 'jenis_penugasan' => 'pengampu', 'aktif' => true]);
         $jenis = JenisUjianCbt::where('kode', 'STS')->firstOrFail();
         $kegiatan = KegiatanUjianCbt::create(['jenis_ujian_cbt_id' => $jenis->id, 'tahun_pelajaran_id' => $tahun->id, 'kode' => 'STS-UJI', 'nama' => 'Sumatif Tengah Semester', 'semester' => 'ganjil', 'tanggal_mulai' => '2026-09-15', 'tanggal_selesai' => '2026-09-20', 'status' => 'selesai']);
-        $ujian = UjianCbt::create(['jenis_ujian_cbt_id' => $jenis->id, 'tahun_pelajaran_id' => $tahun->id, 'mata_pelajaran_id' => $mapel->id, 'kode' => 'RAPOR-PAKET', 'nama' => 'Matematika STS', 'semester' => 'ganjil', 'tingkat' => 9, 'jumlah_soal' => 1, 'acak_soal' => false, 'alur' => 'terpusat', 'status' => 'selesai', 'hasil_difinalisasi_pada' => now()]);
+        $ujian = UjianCbt::create(['jenis_ujian_cbt_id' => $jenis->id, 'tahun_pelajaran_id' => $tahun->id, 'mata_pelajaran_id' => $mapel->id, 'kode' => 'RAPOR-PAKET', 'nama' => 'Matematika STS', 'semester' => 'ganjil', 'tingkat' => 9, 'jumlah_soal' => 1, 'acak_soal' => false, 'alur' => 'terpusat', 'status' => 'selesai', 'hasil_difinalisasi_pada' => now(), 'tanggal_mulai' => '2026-09-15 07:00:00', 'tanggal_selesai' => '2026-09-15 08:00:00']);
         $jadwal = $kegiatan->jadwalUjianCbt()->create(['ujian_cbt_id' => $ujian->id, 'mata_pelajaran_id' => $mapel->id, 'tanggal' => '2026-09-15', 'waktu_mulai' => '07:00', 'waktu_selesai' => '08:00', 'tingkat' => 9, 'status' => 'selesai']);
         $jadwal->kelas()->attach($kelas);
         $kelasUjian = KelasUjianCbt::create(['ujian_cbt_id' => $ujian->id, 'kelas_id' => $kelas->id]);

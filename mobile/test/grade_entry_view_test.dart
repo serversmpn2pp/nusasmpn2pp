@@ -237,6 +237,84 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  for (final allowReplacement in [false, true]) {
+    testWidgets('CBT mengunci nilai per siswa ($allowReplacement)', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(390, 780);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final remote = _FakeGradeEntryRemoteDataSource(
+        centralCbt: true,
+        allowReplacement: allowReplacement,
+      )..savedScore = null;
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            gradeEntryRemoteDataSourceProvider.overrideWithValue(remote),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.light,
+            home: const GradeEntryView(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final replacement = find.byKey(const Key('grade-score-101'));
+      final realCbt = find.byKey(const Key('grade-score-102'));
+      final save = find.byKey(const Key('save-grades'));
+      await tester.scrollUntilVisible(
+        realCbt,
+        180,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(tester.widget<TextFormField>(realCbt).enabled, isFalse);
+      expect(tester.widget<TextFormField>(realCbt).initialValue, '75');
+      expect(
+        tester.widget<TextFormField>(replacement).enabled,
+        allowReplacement,
+      );
+      if (!allowReplacement) {
+        expect(find.text('Jadwal CBT belum berakhir.'), findsWidgets);
+        expect(save, findsNothing);
+        return;
+      }
+
+      await tester.ensureVisible(replacement);
+      await tester.enterText(replacement, '0');
+      await tester.pump(const Duration(seconds: 2));
+      expect(remote.saveCalls, 0);
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      expect(remote.saveCalls, 0);
+      expect(
+        find.textContaining('Isi alasan nilai pengganti untuk Alya'),
+        findsWidgets,
+      );
+
+      final reason = find.byKey(const Key('grade-notes-101'));
+      await tester.ensureVisible(reason);
+      await tester.tap(reason);
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('grade-notes-input')),
+        'Ujian pengganti di kelas.',
+      );
+      await tester.tap(find.byKey(const Key('save-grade-notes')));
+      await tester.pumpAndSettle();
+      expect(remote.saveCalls, 0);
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      expect(remote.saveCalls, 1);
+      expect(remote.lastSaved?.scores, {101: 0});
+      expect(remote.lastSaved?.predicates, isEmpty);
+      expect(remote.lastSaved?.notes, {101: 'Ujian pengganti di kelas.'});
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets('menutup catatan aman dan catatan ikut autosave', (tester) async {
     final remote = _FakeGradeEntryRemoteDataSource();
     await tester.pumpWidget(
@@ -291,10 +369,15 @@ final class _FakeGradeEntryRemoteDataSource
   _FakeGradeEntryRemoteDataSource({
     this.predicateMode = false,
     this.otherComponentValueCount = 0,
+    this.centralCbt = false,
+    this.allowReplacement = false,
   });
 
   final bool predicateMode;
   final int otherComponentValueCount;
+  final bool centralCbt;
+  final bool allowReplacement;
+  GradeEntryFormValue? lastSaved;
   double? savedScore = 80;
   String? savedPredicate;
   String? savedNotes;
@@ -378,12 +461,18 @@ final class _FakeGradeEntryRemoteDataSource
           score: predicateMode ? null : savedScore,
           predicate: predicateMode ? savedPredicate : null,
           notes: savedNotes,
+          canInputScore: allowReplacement,
+          lockReason: centralCbt && !allowReplacement
+              ? 'Jadwal CBT belum berakhir.'
+              : null,
         ),
-        const GradeEntryStudent(
+        GradeEntryStudent(
           membershipId: 302,
           attendanceNumber: 2,
           studentId: 102,
           name: 'Bima Nilai Mobile',
+          score: centralCbt ? 75 : null,
+          lockReason: centralCbt ? 'Siswa sudah mengerjakan CBT.' : null,
         ),
       ],
       summary: GradeEntrySummary(
@@ -410,13 +499,19 @@ final class _FakeGradeEntryRemoteDataSource
       ),
       assessmentMode: predicateMode ? 'predikat' : 'angka',
       predicateOptions: const ['SB', 'B', 'C', 'K'],
-      canInput: true,
+      canInput: !centralCbt,
+      isCentralCbt: centralCbt,
+      canInputReplacement: allowReplacement,
+      cbtLockReason: centralCbt && !allowReplacement
+          ? 'Jadwal CBT belum berakhir.'
+          : null,
     );
   }
 
   @override
   Future<String> save(GradeEntryFormValue value) async {
     saveCalls++;
+    lastSaved = value;
     savedScore = value.scores[101];
     savedPredicate = value.predicates[101];
     savedNotes = value.notes[101];

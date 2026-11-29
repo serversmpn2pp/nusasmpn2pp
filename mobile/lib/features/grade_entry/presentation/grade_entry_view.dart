@@ -60,14 +60,20 @@ class _GradeEntryViewState extends ConsumerState<GradeEntryView> {
           ],
         ),
         bottomNavigationBar:
-            current?.selectedComponent != null && current?.canInput == true
+            current?.selectedComponent != null && current?.canSave == true
             ? _SaveBar(
                 dirty: _dirty,
                 loading: _mutating,
                 autoSaving: _autoSaving,
                 autoSaveError: _autoSaveError,
                 lastAutoSavedAt: _lastAutoSavedAt,
-                onSave: _mutating || _autoSaving ? null : () => _save(current!),
+                replacement: current!.isCentralCbt,
+                onSave:
+                    _mutating ||
+                        _autoSaving ||
+                        (current.isCentralCbt && !_dirty)
+                    ? null
+                    : () => _save(current),
               )
             : null,
         body: SafeArea(
@@ -90,35 +96,12 @@ class _GradeEntryViewState extends ConsumerState<GradeEntryView> {
     final page = ref.read(gradeEntryControllerProvider).value;
     var canLeave = page == null;
     if (page != null) {
-      canLeave = await _flushAutoSave(page, showError: true);
+      canLeave = page.isCentralCbt
+          ? !_dirty
+          : await _flushAutoSave(page, showError: true);
     }
     if (!canLeave && mounted) {
-      canLeave =
-          await showDialog<bool>(
-            context: context,
-            builder: (context) => AlertDialog(
-              icon: const Icon(
-                Icons.cloud_off_rounded,
-                color: NusaColors.primary,
-              ),
-              title: const Text('Perubahan belum tersimpan'),
-              content: const Text(
-                'Autosave belum berhasil. Tetap di halaman ini untuk mencoba '
-                'lagi agar perubahan nilai tidak hilang.',
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(context, false),
-                  child: const Text('Tetap di Sini'),
-                ),
-                TextButton(
-                  onPressed: () => Navigator.pop(context, true),
-                  child: const Text('Keluar Tanpa Menyimpan'),
-                ),
-              ],
-            ),
-          ) ??
-          false;
+      canLeave = await _confirmDiscard(replacement: page?.isCentralCbt == true);
     }
     if (!canLeave || !mounted) return;
     setState(() => _dirty = false);
@@ -126,6 +109,29 @@ class _GradeEntryViewState extends ConsumerState<GradeEntryView> {
       if (mounted) Navigator.of(context).pop(result);
     });
   }
+
+  Future<bool> _confirmDiscard({required bool replacement}) async =>
+      await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          icon: const Icon(Icons.cloud_off_rounded, color: NusaColors.primary),
+          title: const Text('Perubahan belum tersimpan'),
+          content: Text(
+            replacement ? 'Nilai pengganti belum disimpan. Abaikan perubahan?' : 'Autosave belum berhasil. Tetap di halaman ini untuk mencoba lagi agar perubahan nilai tidak hilang.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Tetap di Sini'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Keluar Tanpa Menyimpan'),
+            ),
+          ],
+        ),
+      ) ??
+      false;
 
   Widget _buildContent(GradeEntryPage page) {
     if (page.assignments.isEmpty) {
@@ -184,7 +190,10 @@ class _GradeEntryViewState extends ConsumerState<GradeEntryView> {
             publication: page.selectedComponent == null
                 ? page.publication
                 : _savedPublication ?? page.publication,
-            enabled: page.canInput && !_mutating && !_autoSaving,
+            enabled:
+                (page.canManagePublication ?? page.canInput) &&
+                !_mutating &&
+                !_autoSaving,
             dirty: _dirty,
             onPublish: () => _changePublication(page, publish: true),
             onUnpublish: () => _changePublication(page, publish: false),
@@ -219,6 +228,16 @@ class _GradeEntryViewState extends ConsumerState<GradeEntryView> {
             ],
           ),
           const SizedBox(height: 9),
+          if (page.isCentralCbt) ...[
+            Text(
+              page.cbtLockReason ?? 'Nilai pengganti hanya untuk siswa yang tidak mengikuti CBT dan tidak menunggu ujian susulan.',
+              style: const TextStyle(
+                color: NusaColors.textSecondary,
+                fontSize: 12,
+              ),
+            ),
+            const SizedBox(height: 9),
+          ],
           if (page.selectedComponent == null)
             const _InlineEmpty(
               message:
@@ -237,7 +256,8 @@ class _GradeEntryViewState extends ConsumerState<GradeEntryView> {
                 scoreValue: _scores[student.studentId] ?? '',
                 predicateValue: _predicates[student.studentId],
                 notes: _notes[student.studentId] ?? '',
-                enabled: page.canInput && !_mutating,
+                enabled: page.canEdit(student) && !_mutating,
+                replacement: page.isCentralCbt,
                 onScoreChanged: (value) {
                   _scores[student.studentId] = value;
                   _markDirtyAndSchedule(page);
@@ -292,6 +312,7 @@ class _GradeEntryViewState extends ConsumerState<GradeEntryView> {
       _draftRevision++;
       _autoSaveError = null;
     });
+    if (page.isCentralCbt) return;
     _autoSaveDebounce = Timer(
       const Duration(milliseconds: 900),
       () => unawaited(_runAutoSave(page)),
@@ -304,8 +325,10 @@ class _GradeEntryViewState extends ConsumerState<GradeEntryView> {
   Future<void> _changeFilter(Future<void> Function() operation) async {
     final current = ref.read(gradeEntryControllerProvider).value;
     if (current != null && (_dirty || _autoSaving)) {
-      final saved = await _flushAutoSave(current, showError: true);
-      if (!saved) return;
+      final allow = current.isCentralCbt
+          ? await _confirmDiscard(replacement: true)
+          : await _flushAutoSave(current, showError: true);
+      if (!allow || !mounted) return;
     }
     if (mounted) {
       setState(() {
@@ -407,6 +430,7 @@ class _GradeEntryViewState extends ConsumerState<GradeEntryView> {
       builder: (context) => _GradeNotesSheet(
         studentName: student.name,
         initialValue: _notes[student.studentId] ?? '',
+        replacement: page.isCentralCbt,
       ),
     );
     if (result == null || !mounted) return;
@@ -459,7 +483,7 @@ class _GradeEntryViewState extends ConsumerState<GradeEntryView> {
     GradeEntryPage page, {
     required bool showError,
   }) async {
-    if (_loadedComponentId != page.filter.componentId || !page.canInput) {
+    if (_loadedComponentId != page.filter.componentId || !page.canSave) {
       return false;
     }
     late GradeEntryFormValue form;
@@ -486,7 +510,9 @@ class _GradeEntryViewState extends ConsumerState<GradeEntryView> {
       _lastSaveMessage = message;
       if (mounted) {
         setState(() {
-          _savedPublication = _publicationAfterSave(page, form);
+          if (!page.isCentralCbt) {
+            _savedPublication = _publicationAfterSave(page, form);
+          }
           if (revision == _draftRevision) _dirty = false;
           _lastAutoSavedAt = DateTime.now();
           _autoSaveError = null;
@@ -511,7 +537,9 @@ class _GradeEntryViewState extends ConsumerState<GradeEntryView> {
       throw const ValidationException('Komponen nilai belum dipilih.');
     }
     final scores = <int, double?>{};
+    final notes = <int, String?>{};
     for (final student in page.students) {
+      if (page.isCentralCbt && !page.canEdit(student)) continue;
       final raw = (_scores[student.studentId] ?? '').trim().replaceAll(
         ',',
         '.',
@@ -524,23 +552,36 @@ class _GradeEntryViewState extends ConsumerState<GradeEntryView> {
           'Nilai ${student.name} harus berupa angka antara 0 sampai 100.',
         );
       }
+      final reason = (_notes[student.studentId] ?? '').trim();
+      if (page.isCentralCbt) {
+        if (score == student.score && reason == (student.notes ?? '').trim()) {
+          continue;
+        }
+        if (score == null && student.score == null && reason.isNotEmpty) {
+          throw ValidationException(
+            'Isi nilai pengganti untuk ${student.name}.',
+          );
+        }
+        if (reason.isEmpty) {
+          throw ValidationException(
+            'Isi alasan nilai pengganti untuk ${student.name}.',
+          );
+        }
+      }
       scores[student.studentId] = page.usesPredicate ? null : score;
+      notes[student.studentId] = reason.isEmpty ? null : reason;
     }
     return GradeEntryFormValue(
       componentId: component.id,
       scores: scores,
       predicates: {
-        for (final student in page.students)
-          student.studentId: page.usesPredicate
-              ? _predicates[student.studentId]
-              : null,
+        if (!page.isCentralCbt)
+          for (final student in page.students)
+            student.studentId: page.usesPredicate
+                ? _predicates[student.studentId]
+                : null,
       },
-      notes: {
-        for (final student in page.students)
-          student.studentId: (_notes[student.studentId] ?? '').trim().isEmpty
-              ? null
-              : _notes[student.studentId]!.trim(),
-      },
+      notes: notes,
     );
   }
 
@@ -602,6 +643,7 @@ class _SaveBar extends StatelessWidget {
     required this.autoSaving,
     required this.autoSaveError,
     required this.lastAutoSavedAt,
+    required this.replacement,
     this.onSave,
   });
 
@@ -610,6 +652,7 @@ class _SaveBar extends StatelessWidget {
   final bool autoSaving;
   final String? autoSaveError;
   final DateTime? lastAutoSavedAt;
+  final bool replacement;
   final VoidCallback? onSave;
 
   @override
@@ -646,7 +689,14 @@ class _SaveBar extends StatelessWidget {
                 const SizedBox(width: 7),
                 Expanded(
                   child: Text(
-                    autoSaving
+                    replacement
+                        ? (autoSaving
+                              ? 'Menyimpan nilai pengganti...'
+                              : autoSaveError ??
+                                    (dirty
+                                        ? 'Perubahan belum disimpan'
+                                        : 'Nilai pengganti'))
+                        : autoSaving
                         ? 'Menyimpan otomatis...'
                         : autoSaveError != null
                         ? 'Autosave gagal: $autoSaveError'
@@ -688,6 +738,8 @@ class _SaveBar extends StatelessWidget {
                 label: Text(
                   loading || autoSaving
                       ? 'Menyimpan...'
+                      : replacement
+                      ? 'Simpan Nilai Pengganti'
                       : dirty
                       ? 'Simpan Sekarang'
                       : 'Nilai Tersimpan',
@@ -705,10 +757,12 @@ class _GradeNotesSheet extends StatefulWidget {
   const _GradeNotesSheet({
     required this.studentName,
     required this.initialValue,
+    required this.replacement,
   });
 
   final String studentName;
   final String initialValue;
+  final bool replacement;
 
   @override
   State<_GradeNotesSheet> createState() => _GradeNotesSheetState();
@@ -739,7 +793,7 @@ class _GradeNotesSheetState extends State<_GradeNotesSheet> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            'Catatan ${widget.studentName}',
+            '${widget.replacement ? 'Alasan nilai pengganti' : 'Catatan'} ${widget.studentName}',
             style: const TextStyle(
               color: NusaColors.textPrimary,
               fontSize: 17,
@@ -754,8 +808,10 @@ class _GradeNotesSheetState extends State<_GradeNotesSheet> {
             minLines: 3,
             maxLines: 5,
             maxLength: 255,
-            decoration: const InputDecoration(
-              hintText: 'Catatan opsional untuk siswa',
+            decoration: InputDecoration(
+              hintText: widget.replacement
+                  ? 'Alasan pengisian atau penghapusan nilai'
+                  : 'Catatan opsional untuk siswa',
             ),
           ),
           const SizedBox(height: 10),

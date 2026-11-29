@@ -10,6 +10,10 @@ class GradeEntryPage {
     required this.predicateOptions,
     required this.canInput,
     this.selectedComponent,
+    this.isCentralCbt = false,
+    this.canInputReplacement = false,
+    this.canManagePublication,
+    this.cbtLockReason,
   });
 
   factory GradeEntryPage.fromJson(Map<String, dynamic> json) => GradeEntryPage(
@@ -30,6 +34,13 @@ class GradeEntryPage {
         .map((item) => item.toString())
         .toList(growable: false),
     canInput: _map(json['hak_akses'])['dapat_input'] as bool? ?? false,
+    isCentralCbt: json['nilai_cbt'] is Map,
+    canInputReplacement:
+        _map(json['hak_akses'])['dapat_input_nilai_pengganti'] as bool? ??
+        false,
+    canManagePublication:
+        _map(json['hak_akses'])['dapat_kelola_publikasi'] as bool?,
+    cbtLockReason: _map(json['nilai_cbt'])['alasan_terkunci'] as String?,
   );
 
   final List<GradeEntryAssignment> assignments;
@@ -42,8 +53,16 @@ class GradeEntryPage {
   final String assessmentMode;
   final List<String> predicateOptions;
   final bool canInput;
+  final bool isCentralCbt;
+  final bool canInputReplacement;
+  final bool? canManagePublication;
+  final String? cbtLockReason;
 
   bool get usesPredicate => assessmentMode == 'predikat';
+  bool get canSave => isCentralCbt ? canInputReplacement : canInput;
+
+  bool canEdit(GradeEntryStudent student) =>
+      canSave && (!isCentralCbt || student.canInputScore);
 }
 
 class GradeEntryAssignment {
@@ -156,6 +175,8 @@ class GradeEntryStudent {
     this.score,
     this.predicate,
     this.notes,
+    this.canInputScore = false,
+    this.lockReason,
   });
 
   factory GradeEntryStudent.fromJson(Map<String, dynamic> json) {
@@ -170,6 +191,8 @@ class GradeEntryStudent {
       score: _nullableDouble(json['nilai']),
       predicate: json['predikat'] as String?,
       notes: json['catatan'] as String?,
+      canInputScore: json['dapat_input_nilai'] as bool? ?? false,
+      lockReason: json['alasan_nilai_terkunci'] as String?,
     );
   }
 
@@ -182,6 +205,8 @@ class GradeEntryStudent {
   final double? score;
   final String? predicate;
   final String? notes;
+  final bool canInputScore;
+  final String? lockReason;
 }
 
 class GradeEntrySummary {

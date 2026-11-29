@@ -5,6 +5,7 @@
   <sheets>
     <sheet name="Nilai" sheetId="1" r:id="rId1"/>
     <sheet name="Bobot" sheetId="2" r:id="rId2"/>
+    <sheet name="_NUSA_Import" sheetId="3" state="hidden" r:id="rId4"/>
   </sheets>
   <calcPr calcId="191029" calcMode="auto" fullCalcOnLoad="1"/>
 </workbook>

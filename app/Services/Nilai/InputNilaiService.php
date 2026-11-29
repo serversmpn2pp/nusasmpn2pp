@@ -19,6 +19,7 @@ class InputNilaiService
     public function __construct(
         private readonly KomponenNilaiService $komponenNilai,
         private readonly PublikasiNilaiService $publikasiNilai,
+        private readonly NilaiPenggantiCbtService $nilaiPenggantiCbt,
     ) {}
 
     public function queryKomponenDalamCakupan(Pengguna $pengguna): Builder
@@ -133,7 +134,7 @@ class InputNilaiService
             ]);
         }
 
-        DB::transaction(function () use ($pengguna, $komponenNilai, $siswaIds, $data, $menggunakanPredikat, $kelasId) {
+        $nilaiBerubah = DB::transaction(function () use ($pengguna, $komponenNilai, $anggotaKelas, $siswaIds, $data, $menggunakanPredikat, $kelasId) {
             $terkunci = KomponenNilai::lockForUpdate()->findOrFail($komponenNilai->id);
             $terkunci->load('guruMataPelajaran');
             $this->komponenNilai->pastikanBolehAksesKomponen($pengguna, $terkunci);
@@ -141,6 +142,11 @@ class InputNilaiService
                 || $terkunci->semester !== $komponenNilai->semester || $terkunci->jenis_komponen !== $komponenNilai->jenis_komponen) {
                 throw ValidationException::withMessages(['komponen_nilai_id' => 'Komponen nilai telah berubah. Muat ulang sebelum menyimpan.']);
             }
+            $konteksCbt = $this->nilaiPenggantiCbt->konteks($terkunci, $anggotaKelas, kunci: true);
+            if ($konteksCbt !== null) {
+                return $this->nilaiPenggantiCbt->simpan($pengguna, $terkunci, $konteksCbt, $data);
+            }
+
             foreach ($siswaIds as $siswaId) {
                 $nilaiMentah = $data['nilai'][$siswaId] ?? $data['nilai'][(string) $siswaId] ?? null;
                 $predikatMentah = $data['predikat'][$siswaId] ?? $data['predikat'][(string) $siswaId] ?? null;
@@ -180,9 +186,10 @@ class InputNilaiService
                     $terkunci->batalkanFinalisasiStsManual();
                 }
             }
-        });
+            return true;
+        }, 3);
 
-        return $this->publikasiNilai->tandaiDraf(
+        return $nilaiBerubah && $this->publikasiNilai->tandaiDraf(
             (int) $komponenNilai->guru_mata_pelajaran_id,
             $komponenNilai->semester,
         );

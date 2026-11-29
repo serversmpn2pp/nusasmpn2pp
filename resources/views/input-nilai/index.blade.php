@@ -57,6 +57,7 @@
         .grade-table th, .grade-table td { padding:12px; overflow-wrap:anywhere; }
         .grade-table .input, .grade-table .select { min-width:0; max-width:100%; }
         .grade-table th .help-text { display:block; font-size:.72rem; line-height:1.4; font-weight:400; text-transform:none; margin-top:4px; }
+        .grade-cbt-status { margin:0; padding:12px 16px; border-bottom:1px solid var(--line); }
         .grade-table .person-name, .grade-table .person-meta { overflow-wrap:anywhere; }
         .grade-save-actions { border-top:1px solid var(--line); padding:16px; align-items:center; }
         .grade-save-actions .grade-unsaved { margin-right:auto; }
@@ -421,10 +422,13 @@
                         <div><dt>{{ $penilaianPredikat ? 'Skala nilai' : 'Rata-rata' }}</dt><dd>{{ $penilaianPredikat ? 'SB-K' : ($rataRata === null ? '-' : number_format($rataRata, 2, ',', '.')) }}</dd></div>
                     </dl>
                 </div>
+                @if ($konteksCbt !== null)
+                    <p class="grade-cbt-status help-text">{{ $konteksCbt['alasan'] ?? 'Nilai pengganti hanya untuk siswa yang tidak mengikuti CBT dan tidak menunggu ujian susulan.' }}</p>
+                @endif
                 @if ($anggotaKelas->isEmpty())
                     <div class="empty-state">Belum ada siswa aktif di kelas ini.</div>
                 @else
-                    <form action="{{ route('input-nilai.store') }}" method="POST" data-grade-form>
+                    <form action="{{ route('input-nilai.store') }}" method="POST" data-grade-form @if ($konteksCbt !== null) data-grade-cbt @endif>
                         @csrf
                         <input type="hidden" name="komponen_nilai_id" value="{{ $komponenDipilih->id }}">
                         @include('input-nilai._filter-fields')
@@ -449,13 +453,15 @@
                                                 <span class="help-text">0-100; koma atau titik, maksimal 2 desimal</span>
                                             @endunless
                                         </th>
-                                        <th>Catatan</th>
+                                        <th>{{ $konteksCbt === null ? 'Catatan' : 'Alasan / status CBT' }}</th>
                                     </tr>
                                 </thead>
                                 <tbody>
                                     @foreach ($anggotaKelas as $anggota)
                                         @php
                                             $siswaId = $anggota->siswa_id;
+                                            $alasanKunci = $alasanKunciCbt->get($siswaId);
+                                            $nilaiLama = $nilaiTersimpan->get($siswaId);
                                         @endphp
                                         <tr>
                                             <td data-label="No. absen">
@@ -470,7 +476,9 @@
                                                 <p class="person-meta">NISN: {{ $anggota->siswa?->nisn ?: '-' }}</p>
                                             </td>
                                             <td data-label="{{ $penilaianPredikat ? 'Predikat' : 'Nilai' }}">
-                                                @if ($penilaianPredikat)
+                                                @if ($alasanKunci !== null)
+                                                    <strong>{{ $penilaianPredikat ? ($nilaiLama?->predikat ?? '-') : ($nilaiLama?->nilai === null ? '-' : number_format((float) $nilaiLama->nilai, 2, ',', '')) }}</strong>
+                                                @elseif ($penilaianPredikat)
                                                     <select
                                                         id="predikat_{{ $siswaId }}"
                                                         aria-label="Predikat {{ $anggota->siswa?->nama_lengkap }}"
@@ -513,17 +521,28 @@
                                                     @enderror
                                                 @endif
                                             </td>
-                                            <td data-label="Catatan">
-                                                <input
-                                                    id="catatan_{{ $siswaId }}"
-                                                    aria-label="Catatan {{ $anggota->siswa?->nama_lengkap }}"
-                                                    name="catatan[{{ $siswaId }}]"
-                                                    type="text"
-                                                    value="{{ $ambilCatatan($siswaId) }}"
-                                                    data-grade-value data-saved-value="{{ $nilaiTersimpan->get($siswaId)?->catatan }}"
-                                                    class="input input-sm"
-                                                    placeholder="Opsional"
-                                                >
+                                            <td data-label="{{ $konteksCbt === null ? 'Catatan' : 'Alasan / status CBT' }}">
+                                                @if ($alasanKunci !== null)
+                                                    <span class="help-text">{{ $alasanKunci }}</span>
+                                                    @if (filled($nilaiLama?->catatan))
+                                                        <p class="person-meta">{{ $nilaiLama->catatan }}</p>
+                                                    @endif
+                                                @else
+                                                    <input
+                                                        id="catatan_{{ $siswaId }}"
+                                                        aria-label="{{ $konteksCbt === null ? 'Catatan' : 'Alasan nilai pengganti' }} {{ $anggota->siswa?->nama_lengkap }}"
+                                                        name="catatan[{{ $siswaId }}]"
+                                                        type="text"
+                                                        value="{{ $ambilCatatan($siswaId) }}"
+                                                        data-grade-value data-saved-value="{{ $nilaiLama?->catatan }}"
+                                                        class="input input-sm @error('catatan.' . $siswaId) is-invalid @enderror"
+                                                        maxlength="255"
+                                                        placeholder="{{ $konteksCbt === null ? 'Opsional' : 'Alasan nilai pengganti' }}"
+                                                    >
+                                                    @error('catatan.' . $siswaId)
+                                                        <p class="error-text">{{ $message }}</p>
+                                                    @enderror
+                                                @endif
                                             </td>
                                         </tr>
                                     @endforeach
@@ -531,10 +550,12 @@
                             </table>
                         </div>
 
-                        <div class="form-actions grade-save-actions">
-                            <span class="grade-unsaved" data-grade-unsaved role="status" hidden></span>
-                            <button type="submit" class="button button-primary">Simpan sebagai draf</button>
-                        </div>
+                        @if ($konteksCbt === null || $alasanKunciCbt->containsStrict(null))
+                            <div class="form-actions grade-save-actions">
+                                <span class="grade-unsaved" data-grade-unsaved role="status" hidden></span>
+                                <button type="submit" class="button button-primary">{{ $konteksCbt === null ? 'Simpan sebagai draf' : 'Simpan nilai pengganti' }}</button>
+                            </div>
+                        @endif
                     </form>
                 @endif
             </section>

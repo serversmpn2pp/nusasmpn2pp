@@ -2,6 +2,7 @@
 
 namespace App\Support;
 
+use Illuminate\Support\Facades\Crypt;
 use RuntimeException;
 use XMLWriter;
 use ZipArchive;
@@ -12,7 +13,7 @@ class PenulisExcelNilaiRapor
 
     private const NS = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
 
-    private const HEADER = 5;
+    private const HEADER = FormatExcelNilai::BARIS_HEADER;
 
     public function buat(array $laporan): string
     {
@@ -30,10 +31,20 @@ class PenulisExcelNilaiRapor
             $item->id,
         ]);
         $komponen = collect(array_keys($jenis))->flatMap(fn ($kode) => $komponenUrut->where('jenis_komponen', $kode))->values();
-        if ($komponen->count() > 16380) {
+        if ($komponen->count() > 16379) {
             throw new RuntimeException('Jumlah komponen melebihi batas kolom Excel.');
         }
         $kolomAkhir = $this->kolom($komponen->count() + 4);
+        $kolomId = $this->kolom($komponen->count() + 5);
+        $metadata = [
+            'versi' => FormatExcelNilai::VERSI,
+            'cakupan' => FormatExcelNilai::cakupan($penugasan, $laporan['semester']),
+            'nama_kelas' => $penugasan->kelas->nama,
+            'kolom_id' => $kolomId,
+            'kolom_akhir' => $kolomAkhir,
+            'komponen' => [],
+            'siswa' => [],
+        ];
         $judul = ['A' => $this->sel('No.', 4), 'B' => $this->sel('Nama', 4), 'C' => $this->sel('Kelas', 4)];
         $grup = ['A' => $this->sel('Identitas Siswa', 3), $kolomAkhir => $this->sel('Hasil', 3)];
         $gabung = ['A1:'.$kolomAkhir.'1', 'A2:'.$kolomAkhir.'2', 'A3:'.$kolomAkhir.'3', 'A4:C4'];
@@ -42,6 +53,7 @@ class PenulisExcelNilaiRapor
         foreach ($komponen as $index => $item) {
             $kolom = $this->kolom($index + 4);
             $judul[$kolom] = $this->sel($item->nama, 4);
+            $metadata['komponen'][$kolom] = FormatExcelNilai::komponen($item);
             $rentang[$item->jenis_komponen][] = $kolom;
             $nilaiPerKomponen[$item->id] = $item->nilaiSiswa->keyBy('siswa_id');
         }
@@ -52,6 +64,7 @@ class PenulisExcelNilaiRapor
             }
         }
         $judul[$kolomAkhir] = $this->sel('Nilai Akhir Sementara', 4);
+        $judul[$kolomId] = $this->sel(FormatExcelNilai::HEADER_ID, 4);
         $konteks = implode(' | ', [
             $penugasan->mataPelajaran->nama, $penugasan->kelas->nama,
             $penugasan->tahunPelajaran->nama, 'Semester '.ucfirst($laporan['semester']),
@@ -75,16 +88,23 @@ class PenulisExcelNilaiRapor
         foreach ($siswa as $index => $item) {
             $nomor = self::HEADER + 1 + $index;
             $anggota = $item['anggota_kelas'];
+            $nama = $anggota->siswa?->nama_lengkap ?? '-';
             $baris[$nomor] = [
                 'A' => $this->sel($index + 1, 6),
-                'B' => $this->sel($anggota->siswa?->nama_lengkap ?? '-', 6),
+                'B' => $this->sel($nama, 6),
                 'C' => $this->sel($penugasan->kelas->nama, 6),
+                $kolomId => $this->sel((string) $anggota->id, 6),
             ];
             $jumlahPerJenis = [];
+            $nilaiAwal = [];
             foreach ($komponen as $i => $data) {
                 $nilai = $nilaiPerKomponen[$data->id]->get($anggota->siswa_id);
                 $isi = $predikat ? $nilai?->predikat : ($nilai?->nilai === null ? null : (float) $nilai->nilai);
-                $baris[$nomor][$this->kolom($i + 4)] = $this->sel($isi, $predikat ? 6 : 5);
+                $kolom = $this->kolom($i + 4);
+                $baris[$nomor][$kolom] = $this->sel($isi, $predikat ? 6 : 5);
+                if ($isi !== null) {
+                    $nilaiAwal[$kolom] = $predikat ? $isi : $nilai->nilai;
+                }
                 if (is_float($isi)) {
                     $kode = $data->jenis_komponen;
                     $jumlahPerJenis[$kode] = ($jumlahPerJenis[$kode] ?? 0) + $isi;
@@ -95,8 +115,13 @@ class PenulisExcelNilaiRapor
                 7,
                 $predikat ? null : $this->rumusAkhirSementara($nomor, array_keys($jenis), $rentang),
             );
+            $metadata['siswa'][$anggota->id] = ['id' => (int) $anggota->siswa_id, 'nama' => $nama, 'nilai' => $nilaiAwal];
         }
         $akhir = self::HEADER + $siswa->count();
+        $baris[$akhir + 1] = ['A' => $this->sel(FormatExcelNilai::PENANDA_KOMPONEN, 6)];
+        foreach ($metadata['komponen'] as $kolom => $item) {
+            $baris[$akhir + 1][$kolom] = $this->sel((string) $item['id'], 6);
+        }
         $headerBobot = [1 => [
             'A' => $this->sel('Jenis penilaian', 3), 'B' => $this->sel('Bobot', 3), 'C' => $this->sel('Komponen aktif', 3),
         ]];
@@ -118,18 +143,25 @@ class PenulisExcelNilaiRapor
 
         $lembar = $this->lembar(
             $baris,
-            [6, 36, 22, ...array_fill(0, $komponen->count(), 24), 24],
+            [6, 36, 22, ...array_fill(0, $komponen->count(), 24), 24, 14],
             $gabung,
             ['xSplit' => '3', 'ySplit' => (string) self::HEADER, 'topLeftCell' => 'D6', 'activePane' => 'bottomRight', 'state' => 'frozen'],
-            'A'.self::HEADER.':'.$kolomAkhir.$akhir,
+            'A'.self::HEADER.':'.$kolomId.$akhir,
             ! $predikat && $siswa->isNotEmpty() ? ['D6:'.$this->kolom($komponen->count() + 3).$akhir, '100'] : null,
             [1 => 28, 2 => 22, 3 => 22, 4 => 24, self::HEADER => max(43, 16 * (int) $komponen->max(
                 fn ($item) => substr_count(wordwrap($item->nama, 22, "\n", true), "\n") + 1,
             ) + 6)],
+            kolomTersembunyi: $komponen->count() + 5,
+            barisTersembunyi: $akhir + 1,
         );
         $lembarBobot = $this->lembar($headerBobot, [32, 14, 27], ['A8:C8'], validasi: $predikat ? null : ['B2:B5', '1'], tinggi: [1 => 25, 8 => 28]);
+        $barisMetadata = [1 => ['A' => $this->sel(FormatExcelNilai::VERSI, 6)]];
+        // Keep each metadata cell below Excel's text-length limit.
+        foreach (str_split(Crypt::encryptString(json_encode($metadata, JSON_THROW_ON_ERROR)), 16000) as $index => $bagian) {
+            $barisMetadata[$index + 2] = ['A' => $this->sel($bagian, 6)];
+        }
 
-        return $this->arsip($lembar, $lembarBobot);
+        return $this->arsip($lembar, $lembarBobot, $this->lembar($barisMetadata, [24], []));
     }
 
     private function nilaiAkhirSementara(array $jumlahPerJenis, array $rentang, array $bobot): float
@@ -185,6 +217,8 @@ class PenulisExcelNilaiRapor
         ?string $filter = null,
         ?array $validasi = null,
         array $tinggi = [],
+        ?int $kolomTersembunyi = null,
+        ?int $barisTersembunyi = null,
     ): string {
         $xml = new XMLWriter;
         $xml->openMemory();
@@ -202,7 +236,11 @@ class PenulisExcelNilaiRapor
         $this->elemenAtribut($xml, 'sheetFormatPr', ['defaultRowHeight' => '20']);
         $xml->startElement('cols');
         foreach ($lebar as $index => $width) {
-            $this->elemenAtribut($xml, 'col', ['min' => $index + 1, 'max' => $index + 1, 'width' => $width, 'customWidth' => 1]);
+            $atribut = ['min' => $index + 1, 'max' => $index + 1, 'width' => $width, 'customWidth' => 1];
+            if ($index + 1 === $kolomTersembunyi) {
+                $atribut['hidden'] = 1;
+            }
+            $this->elemenAtribut($xml, 'col', $atribut);
         }
         $xml->endElement();
         $xml->startElement('sheetData');
@@ -210,6 +248,9 @@ class PenulisExcelNilaiRapor
         foreach ($baris as $nomor => $daftarSel) {
             $xml->startElement('row');
             $xml->writeAttribute('r', (string) $nomor);
+            if ($nomor === $barisTersembunyi) {
+                $xml->writeAttribute('hidden', '1');
+            }
             if (isset($tinggi[$nomor])) {
                 $xml->writeAttribute('ht', (string) $tinggi[$nomor]);
                 $xml->writeAttribute('customHeight', '1');
@@ -242,12 +283,14 @@ class PenulisExcelNilaiRapor
         if ($filter) {
             $this->elemenAtribut($xml, 'autoFilter', ['ref' => $filter]);
         }
-        $xml->startElement('mergeCells');
-        $xml->writeAttribute('count', (string) count($gabung));
-        foreach ($gabung as $sel) {
-            $this->elemenAtribut($xml, 'mergeCell', ['ref' => $sel]);
+        if ($gabung !== []) {
+            $xml->startElement('mergeCells');
+            $xml->writeAttribute('count', (string) count($gabung));
+            foreach ($gabung as $sel) {
+                $this->elemenAtribut($xml, 'mergeCell', ['ref' => $sel]);
+            }
+            $xml->endElement();
         }
-        $xml->endElement();
         if ($validasi) {
             $xml->startElement('dataValidations');
             $xml->writeAttribute('count', '1');
@@ -274,7 +317,7 @@ class PenulisExcelNilaiRapor
         $xml->endElement();
     }
 
-    private function arsip(string $lembar, string $bobot): string
+    private function arsip(string $lembar, string $bobot, string $metadata): string
     {
         $nama = tempnam(sys_get_temp_dir(), 'nusa-nilai-');
         if ($nama === false) {
@@ -289,6 +332,7 @@ class PenulisExcelNilaiRapor
             $paket = [
                 'xl/worksheets/sheet1.xml' => $lembar,
                 'xl/worksheets/sheet2.xml' => $bobot,
+                'xl/worksheets/sheet3.xml' => $metadata,
             ];
             foreach ([
                 '[Content_Types].xml' => 'content-types.xml',

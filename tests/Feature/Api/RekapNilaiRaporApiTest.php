@@ -128,7 +128,7 @@ class RekapNilaiRaporApiTest extends TestCase
     }
 
     #[DataProvider('ujianAkhirSemester')]
-    public function test_koreksi_nilai_sas_saj_dari_cbt_terbaca_di_rekap_web_dan_api(string $kode, int $tingkat, string $semester): void
+    public function test_nilai_sas_saj_cbt_tidak_dapat_ditimpa_di_rekap_web_dan_api(string $kode, int $tingkat, string $semester): void
     {
         $admin = Pengguna::where('username', 'administrator')->firstOrFail();
         $d = $this->dataAkademik();
@@ -175,16 +175,16 @@ class RekapNilaiRaporApiTest extends TestCase
         $this->withToken($this->token($admin))->postJson(route('api.v1.input-nilai.store'), [
             'komponen_nilai_id' => $komponen->id,
             'nilai' => [$d['siswa_1']->id => '80,25', $d['siswa_2']->id => '91,50'],
-        ])->assertOk();
+        ])->assertUnprocessable()->assertJsonValidationErrors('nilai.'.$d['siswa_1']->id);
         $filter = ['guru_mata_pelajaran_id' => $d['penugasan']->id, 'semester' => $semester];
         $this->getJson(route('api.v1.rekap-nilai-rapor.index', $filter))->assertOk()
             ->assertJsonPath('data.label_nilai_akhir', $kode)
-            ->assertJsonPath('data.siswa.0.kategori.sas_saj.rata', 80.25)
-            ->assertJsonPath('data.siswa.0.nilai_akhir', 80.25)
-            ->assertJsonPath('data.siswa.1.nilai_akhir', 91.5)
-            ->assertJsonPath('data.ringkasan.rata_rata_akhir', 85.88);
+            ->assertJsonPath('data.siswa.0.kategori.sas_saj.rata', 100)
+            ->assertJsonPath('data.siswa.0.nilai_akhir', 100)
+            ->assertJsonPath('data.siswa.1.nilai_akhir', 0)
+            ->assertJsonPath('data.ringkasan.rata_rata_akhir', 50);
         $this->actingAs($admin)->get(route('rekap-nilai-rapor.index', $filter))->assertOk()
-            ->assertViewHas('rekapNilai', fn ($r) => $r->pluck('nilai_akhir')->all() === [80.25, 91.5]);
+            ->assertViewHas('rekapNilai', fn ($r) => $r->pluck('nilai_akhir')->all() === [100.0, 0.0]);
         $this->assertSame($jawabanAsli, $ujian->pesertaUjianCbt()->with('jawabanPesertaUjianCbt')->get()->pluck('jawabanPesertaUjianCbt')->toArray());
     }
 

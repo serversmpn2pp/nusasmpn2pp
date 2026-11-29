@@ -122,7 +122,7 @@ class DaftarUjianSiswaService
             && in_array($peserta->status, ['aktif', 'sedang_mengerjakan'], true);
 
         $sudahBerakhir = $peserta->status === 'selesai'
-            || $peserta->status_susulan === 'selesai'
+            || in_array($peserta->status_susulan, ['selesai', PesertaUjianCbt::TANPA_SUSULAN_CBT], true)
             || (! $susulanTerjadwal && $ujian?->status === 'selesai')
             || (! $susulanTerjadwal && $jadwalDibatalkan)
             || ($selesaiAkses && $sekarang->gt($selesaiAkses));
@@ -136,6 +136,7 @@ class DaftarUjianSiswaService
         [$labelStatus, $nadaStatus] = match (true) {
             $peserta->status_susulan === 'menunggu_jadwal' => ['Menunggu jadwal susulan', 'menunggu'],
             $peserta->status_susulan === 'dibatalkan' => ['Susulan dibatalkan', 'bahaya'],
+            $peserta->status_susulan === PesertaUjianCbt::TANPA_SUSULAN_CBT => ['Tanpa susulan CBT', 'selesai'],
             $jadwalDibatalkan && ! $susulanTerjadwal => ['Dibatalkan', 'bahaya'],
             $sesiNonaktif => ['Sesi tidak aktif', 'bahaya'],
             $peserta->status_susulan === 'selesai' => ['Susulan selesai', 'selesai'],

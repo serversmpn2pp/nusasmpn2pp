@@ -396,6 +396,7 @@ class GradeStudentCard extends StatelessWidget {
     required this.onScoreChanged,
     required this.onPredicateChanged,
     required this.onEditNotes,
+    this.replacement = false,
     super.key,
   });
 
@@ -409,6 +410,7 @@ class GradeStudentCard extends StatelessWidget {
   final ValueChanged<String> onScoreChanged;
   final ValueChanged<String?> onPredicateChanged;
   final VoidCallback onEditNotes;
+  final bool replacement;
 
   @override
   Widget build(BuildContext context) => Card(
@@ -516,47 +518,77 @@ class GradeStudentCard extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 9),
-          InkWell(
-            key: Key('grade-notes-${student.studentId}'),
-            onTap: enabled ? onEditNotes : null,
-            borderRadius: BorderRadius.circular(11),
-            child: Container(
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
-              decoration: BoxDecoration(
-                color: NusaColors.surfaceBlue,
-                borderRadius: BorderRadius.circular(11),
-              ),
-              child: Row(
-                children: [
-                  const Icon(
-                    Icons.sticky_note_2_outlined,
-                    size: 16,
-                    color: NusaColors.primary,
-                  ),
-                  const SizedBox(width: 7),
-                  Expanded(
-                    child: Text(
-                      notes.trim().isEmpty ? 'Tambahkan catatan' : notes.trim(),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: notes.trim().isEmpty
-                            ? NusaColors.textSecondary
-                            : NusaColors.textPrimary,
-                        fontSize: 10.5,
-                      ),
+          if (replacement && student.lockReason != null)
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Icon(
+                  Icons.lock_outline_rounded,
+                  size: 16,
+                  color: NusaColors.textSecondary,
+                ),
+                const SizedBox(width: 7),
+                Expanded(
+                  child: Text(
+                    student.lockReason!,
+                    style: const TextStyle(
+                      color: NusaColors.textSecondary,
+                      fontSize: 11,
                     ),
                   ),
-                  const Icon(
-                    Icons.chevron_right_rounded,
-                    size: 18,
-                    color: NusaColors.textSecondary,
-                  ),
-                ],
+                ),
+              ],
+            ),
+          if (student.lockReason == null || notes.trim().isNotEmpty)
+            InkWell(
+              key: Key('grade-notes-${student.studentId}'),
+              onTap: enabled ? onEditNotes : null,
+              borderRadius: BorderRadius.circular(11),
+              child: Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 9,
+                ),
+                decoration: BoxDecoration(
+                  color: NusaColors.surfaceBlue,
+                  borderRadius: BorderRadius.circular(11),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(
+                      Icons.sticky_note_2_outlined,
+                      size: 16,
+                      color: NusaColors.primary,
+                    ),
+                    const SizedBox(width: 7),
+                    Expanded(
+                      child: Text(
+                        notes.trim().isEmpty
+                            ? (replacement
+                                  ? 'Isi alasan nilai pengganti'
+                                  : 'Tambahkan catatan')
+                            : notes.trim(),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: notes.trim().isEmpty
+                              ? NusaColors.textSecondary
+                              : NusaColors.textPrimary,
+                          fontSize: 10.5,
+                        ),
+                      ),
+                    ),
+                    if (enabled)
+                      const Icon(
+                        Icons.chevron_right_rounded,
+                        size: 18,
+                        color: NusaColors.textSecondary,
+                      ),
+                  ],
+                ),
               ),
             ),
-          ),
         ],
       ),
     ),

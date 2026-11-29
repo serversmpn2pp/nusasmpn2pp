@@ -10,6 +10,7 @@ use App\Models\Pengguna;
 use App\Models\PublikasiNilaiSiswa;
 use App\Models\TahunPelajaran;
 use App\Services\Nilai\InputNilaiService;
+use App\Services\Nilai\NilaiPenggantiCbtService;
 use App\Services\Nilai\PublikasiNilaiService;
 use App\Services\Nilai\StsManualService;
 use Illuminate\Support\Collection;
@@ -19,6 +20,7 @@ class InputNilaiMobileService
     public function __construct(
         private readonly InputNilaiService $inputNilai,
         private readonly PublikasiNilaiService $publikasiNilai,
+        private readonly NilaiPenggantiCbtService $pengganti,
     ) {}
 
     public function tampilkan(Pengguna $pengguna, array $filter): array
@@ -57,6 +59,14 @@ class InputNilaiMobileService
         $menggunakanPredikat = $penugasanDipilih
             ? ($penugasanDipilih->mataPelajaran?->menggunakanPredikat() ?? false)
             : false;
+        $bolehInput = $pengguna->memilikiIzin('nilai.input');
+        $konteksCbt = $komponenDipilih ? $this->pengganti->konteks($komponenDipilih, $anggotaKelas) : null;
+        $siswa = $anggotaKelas->map(function (AnggotaKelas $anggota) use ($nilaiTersimpan, $konteksCbt, $bolehInput) {
+            $nilai = $nilaiTersimpan->get($anggota->siswa_id);
+            $alasan = $konteksCbt === null ? null : $this->pengganti->alasanTerkunci($konteksCbt, $anggota->siswa_id, $nilai);
+
+            return [...$this->ringkasSiswa($anggota, $nilai), 'dapat_input_nilai' => $bolehInput && $alasan === null, 'alasan_nilai_terkunci' => $alasan];
+        })->values();
 
         return [
             'guru_mata_pelajaran' => $penugasan
@@ -68,12 +78,7 @@ class InputNilaiMobileService
             'komponen_dipilih' => $komponenDipilih
                 ? $this->ringkasKomponen($komponenDipilih)
                 : null,
-            'siswa' => $anggotaKelas
-                ->map(fn (AnggotaKelas $anggota) => $this->ringkasSiswa(
-                    $anggota,
-                    $nilaiTersimpan->get($anggota->siswa_id),
-                ))
-                ->values(),
+            'siswa' => $siswa,
             'ringkasan' => $this->ringkasan($anggotaKelas, $nilaiTersimpan, $menggunakanPredikat),
             'publikasi' => $this->ringkasanPublikasi(
                 $penugasanDipilih,
@@ -86,11 +91,15 @@ class InputNilaiMobileService
                 'komponen_nilai_id' => $komponenDipilih?->id,
             ],
             'mode_penilaian' => $menggunakanPredikat ? 'predikat' : 'angka',
+            'nilai_cbt' => $konteksCbt === null ? null : ['alasan_terkunci' => $konteksCbt['alasan']],
             'sts_manual' => $komponenDipilih?->jenis_komponen === 'sts' && ! $menggunakanPredikat
                 ? app(StsManualService::class)->respons(app(StsManualService::class)->konteks($komponenDipilih, $anggotaKelas, $nilaiTersimpan)) : null,
             'opsi_predikat' => ['SB', 'B', 'C', 'K'],
             'hak_akses' => [
-                'dapat_input' => $pengguna->memilikiIzin('nilai.input'),
+                // Older clients only understand whole-component editing.
+                'dapat_input' => $bolehInput && $konteksCbt === null,
+                'dapat_input_nilai_pengganti' => $konteksCbt !== null && $siswa->contains('dapat_input_nilai', true),
+                'dapat_kelola_publikasi' => $bolehInput,
             ],
         ];
     }

@@ -33,6 +33,7 @@ use App\Http\Controllers\FinalisasiHasilUjianTerpusatController;
 use App\Http\Controllers\FotoIdentitasController;
 use App\Http\Controllers\GuruMataPelajaranController;
 use App\Http\Controllers\HasilSurveiSayaController;
+use App\Http\Controllers\ImportNilaiExcelController;
 use App\Http\Controllers\ImportPenerimaanBarangController;
 use App\Http\Controllers\InputNilaiController;
 use App\Http\Controllers\InputNilaiKolektifController;
@@ -667,6 +668,7 @@ Route::middleware(['auth', 'identitas_sesi'])->group(function () {
             Route::patch('ujian-terpusat/{kegiatanUjianCbt}/jadwal/{jadwalUjianCbt}/pengawas/{ruangKegiatanUjianCbt}/ganti', [PelaksanaanNilaiUjianTerpusatController::class, 'gantiPengawas'])->name('ujian-terpusat.pengawas.ganti');
             Route::post('ujian-terpusat/{kegiatanUjianCbt}/jadwal/{jadwalUjianCbt}/susulan/calon-manual', [PelaksanaanNilaiUjianTerpusatController::class, 'tambahkanCalonSusulanManual'])->name('ujian-terpusat.susulan.calon-manual');
             Route::post('ujian-terpusat/{kegiatanUjianCbt}/jadwal/{jadwalUjianCbt}/susulan/buka', [PelaksanaanNilaiUjianTerpusatController::class, 'bukaUntukSusulan'])->name('ujian-terpusat.susulan.buka');
+            Route::post('ujian-terpusat/{kegiatanUjianCbt}/jadwal/{jadwalUjianCbt}/susulan/tanpa-cbt', [PelaksanaanNilaiUjianTerpusatController::class, 'tetapkanTanpaSusulan'])->name('ujian-terpusat.susulan.tanpa-cbt');
             Route::post('ujian-terpusat/{kegiatanUjianCbt}/jadwal/{jadwalUjianCbt}/susulan', [PelaksanaanNilaiUjianTerpusatController::class, 'jadwalkanSusulan'])->name('ujian-terpusat.susulan.store');
             Route::patch('ujian-terpusat/{kegiatanUjianCbt}/jadwal/{jadwalUjianCbt}/susulan/{pesertaUjianCbt}/batalkan', [PelaksanaanNilaiUjianTerpusatController::class, 'batalkanSusulan'])->name('ujian-terpusat.susulan.batalkan');
         });
@@ -1254,6 +1256,13 @@ Route::middleware(['auth', 'identitas_sesi'])->group(function () {
             Route::post('input-nilai', [InputNilaiController::class, 'store'])->name('input-nilai.store');
             Route::get('input-nilai/kolektif', [InputNilaiKolektifController::class, 'index'])->name('input-nilai.kolektif');
             Route::get('input-nilai/kolektif/export-excel', [InputNilaiKolektifController::class, 'export'])->name('input-nilai.kolektif.export');
+            Route::get('input-nilai/kolektif/impor-excel', [ImportNilaiExcelController::class, 'create'])->name('input-nilai.impor.create');
+            Route::post('input-nilai/kolektif/impor-excel', [ImportNilaiExcelController::class, 'unggah'])
+                ->middleware('throttle:12,1')->name('input-nilai.impor.unggah');
+            Route::get('input-nilai/kolektif/impor-excel/{token}', [ImportNilaiExcelController::class, 'pratinjau'])
+                ->where('token', '[a-zA-Z0-9]{40}')->name('input-nilai.impor.pratinjau');
+            Route::post('input-nilai/kolektif/impor-excel/{token}', [ImportNilaiExcelController::class, 'konfirmasi'])
+                ->where('token', '[a-zA-Z0-9]{40}')->name('input-nilai.impor.konfirmasi');
             Route::post('input-nilai/kolektif', [InputNilaiKolektifController::class, 'store'])->name('input-nilai.kolektif.store');
             Route::patch('input-nilai/{komponenNilai}/sts-manual', [InputNilaiController::class, 'stsManual'])
                 ->where('komponenNilai', '[0-9]{1,18}')->name('input-nilai.sts-manual');

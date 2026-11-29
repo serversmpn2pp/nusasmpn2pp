@@ -26,6 +26,12 @@
                     class="button button-muted" data-bulk-export title="Unduh semua nilai yang sudah tersimpan">
                     <i data-lucide="download" aria-hidden="true"></i> Ekspor Excel
                 </a>
+                @if ($alasanTerkunci->containsStrict(null))
+                    <a href="{{ route('input-nilai.impor.create', ['guru_mata_pelajaran_id' => $penugasan->id, 'semester' => $semester]) }}"
+                        class="button button-muted">
+                        <i data-lucide="upload" aria-hidden="true"></i> Impor Excel
+                    </a>
+                @endif
             @endif
             @izin('nilai.komponen_kelola')
                 <a href="{{ route('komponen-nilai.index') }}" class="button button-muted">Komponen nilai</a>
@@ -37,6 +43,9 @@
 
     @if ($errors->any())
         <div class="alert alert-danger" role="alert">{{ $errors->first() }}</div>
+    @endif
+    @if (session('berhasil'))
+        <div class="alert" role="status">{{ session('berhasil') }}</div>
     @endif
 
     @if ($daftarTahun->isEmpty())

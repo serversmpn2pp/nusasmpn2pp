@@ -1,4 +1,4 @@
-// Fixtures: NUSA_CAPTURE_NILAI_UI=1 php artisan test --filter='InputNilaiFilterTest|StsManualTest'
+// Fixtures: NUSA_CAPTURE_NILAI_UI=1 NUSA_CAPTURE_NILAI_EXPORT=1 php artisan test --filter='InputNilaiFilterTest|StsManualTest|RaporStsTest|ImportNilaiExcelTest'
 import assert from 'node:assert/strict';
 import {readFile, mkdir} from 'node:fs/promises';
 import {resolve, sep, extname} from 'node:path';
@@ -26,6 +26,14 @@ try {
             submissions.push({method:request.method(),params:url.searchParams});
             name = 'kolektif';
         }
+        if (url.pathname === '/input-nilai/kolektif/impor-excel') {
+            if (request.method() === 'POST') {
+                return route.fulfill({status:302,headers:{location:'/audit/impor-pratinjau'}});
+            }
+            name = 'impor';
+        } else if (/^\/input-nilai\/kolektif\/impor-excel\/[a-zA-Z0-9]{40}$/.test(url.pathname) && request.method() === 'POST') {
+            return route.fulfill({status:302,headers:{location:'/audit/kolektif'}});
+        }
         if (url.pathname.startsWith('/publikasi-nilai/')) {
             submissions.push({method:request.method(),body:request.postData()});
             name = 'selected';
@@ -43,7 +51,7 @@ try {
     const sizes = [[320,740],[390,844],[768,900],[901,900],[981,900],[1024,900],[1280,900],[1366,900],[1920,1080]];
     for (const [width,height] of sizes) {
         await page.setViewportSize({width,height});
-        for (const name of ['index','filtered','empty','selected','published','unsaved','wide','wide-published','predikat','no-students','manual-draft','manual-final','manual-cbt']) {
+        for (const name of ['index','filtered','empty','selected','published','unsaved','wide','wide-published','predikat','no-students','manual-draft','manual-final','manual-cbt','exam-locked','exam-replacement']) {
             await page.goto(`http://localhost/audit/${name}`);
             assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `Halaman melebar ${name}@${width}`);
             assert.ok(await page.locator('.grade-filter').evaluate(el => el.scrollWidth <= el.clientWidth + 1), `Filter melebar ${name}@${width}`);
@@ -52,7 +60,7 @@ try {
             assert.equal(await page.locator('#komponen_nilai_id').evaluate(el => el.required),false);
             const clipped = await page.locator('.grade-filter .button:visible, .grade-filter label, .grade-component-count').evaluateAll(els => els.filter(el => el.scrollWidth > el.clientWidth + 2 || el.scrollHeight > el.clientHeight + 2).map(el => el.textContent.trim()));
             assert.deepEqual(clipped,[],`Teks terpotong ${name}@${width}`);
-            if (['selected','published','unsaved','wide','wide-published','predikat','manual-draft','manual-final','manual-cbt'].includes(name)) {
+            if (['selected','published','unsaved','wide','wide-published','predikat','manual-draft','manual-final','manual-cbt','exam-locked','exam-replacement'].includes(name)) {
                 assert.ok(await page.locator('[data-grade-form]').isVisible());
                 assert.equal(await page.locator('[data-grade-form] [name^="filter["]').count(),5);
                 assert.equal(await page.locator('[data-grade-unsaved]').isVisible(),name === 'unsaved');
@@ -80,9 +88,13 @@ try {
                 if (width > 1100) assert.equal(borders.separator,'1px');
                 const clippedGrade = await page.locator('.grade-overview, .grade-entry-head, .grade-table td, .grade-table th, .grade-save-actions .button:visible').evaluateAll(els => els.filter(el => el.scrollWidth > el.clientWidth + 2 || el.scrollHeight > el.clientHeight + 2).map(el => el.textContent.trim().slice(0,80)));
                 assert.deepEqual(clippedGrade,[],`Teks/kolom terpotong ${name}@${width}`);
-                if (width > 900) {
+                if (name === 'exam-locked') {
+                    assert.equal(await page.locator('[data-grade-value]').count(), 0);
+                    assert.equal(await page.getByRole('button',{name:'Simpan nilai pengganti'}).count(), 0);
+                }
+                if (width > 900 && name !== 'exam-locked') {
                     const bounds = await page.locator('.grade-table').evaluate(table => {
-                        const row = table.querySelector('tbody tr'), value = row.querySelector('[data-grade-value]'), note = row.querySelector('[name^="catatan["]');
+                        const value = table.querySelector('[data-grade-value]'), note = value.closest('tr').querySelector('[name^="catatan["]');
                         const tableRect = table.getBoundingClientRect();
                         return [value,note].every(el => {const rect = el.getBoundingClientRect();return rect.width >= 65 && rect.left >= tableRect.left && rect.right <= tableRect.right;});
                     });
@@ -93,7 +105,7 @@ try {
                 await page.evaluate(() => document.querySelector('.app-content').scrollTop = 0);
                 await page.screenshot({path:`${output}/${name}-${width}.png`});
             }
-            if ([390,981,1366].includes(width) && ['wide','wide-published','predikat','manual-draft','manual-final','manual-cbt'].includes(name)) {
+            if ([390,981,1366].includes(width) && ['wide','wide-published','predikat','manual-draft','manual-final','manual-cbt','exam-locked','exam-replacement'].includes(name)) {
                 await page.evaluate(() => {
                     const parent = document.querySelector('.app-content'), summary = document.querySelector('.grade-overview'), topbar = document.querySelector('.app-topbar');
                     const distance = summary.getBoundingClientRect().top - topbar.getBoundingClientRect().height - 16;
@@ -215,6 +227,18 @@ try {
     await page.goto('http://localhost/audit/manual-final');
     assert.ok(await page.getByRole('button',{name:'Jadikan draf STS',exact:true}).isVisible());
 
+    await page.goto('http://localhost/audit/exam-replacement');
+    const replacementScore = page.getByRole('textbox', {name:'Nilai Bima Contoh'});
+    const replacementReason = page.getByRole('textbox', {name:'Alasan nilai pengganti Bima Contoh'});
+    assert.equal(await page.getByRole('textbox',{name:'Nilai Alya Contoh'}).count(), 0);
+    await replacementScore.fill('0');
+    await replacementReason.fill('Ujian pengganti di kelas.');
+    const replacementPost = page.waitForRequest(request => request.method() === 'POST' && new URL(request.url()).pathname === '/input-nilai');
+    await page.getByRole('button',{name:'Simpan nilai pengganti'}).click();
+    const replacementBody = new URLSearchParams((await replacementPost).postData());
+    assert.deepEqual([...replacementBody].filter(([key]) => key.startsWith('nilai[')).map(([, value]) => value), ['0']);
+    assert.deepEqual([...replacementBody].filter(([key]) => key.startsWith('catatan[')).map(([, value]) => value), ['Ujian pengganti di kelas.']);
+
     await page.goto('http://localhost/audit/kolektif');
     const collectiveIds = await page.locator('[data-bulk-selected]').evaluateAll(inputs => inputs.map(input => input.value));
     navigation = page.waitForURL('**/input-nilai/kolektif?**');
@@ -258,6 +282,39 @@ try {
         assert.equal(data.get('tanggal_penilaian'),'2026-10-04');
         assert.ok(!data.has('urutan'));
     }
+    for (const [width,height] of [[320,740],[390,844],[1366,900]]) {
+        await page.setViewportSize({width,height});
+        for (const name of ['impor','impor-pratinjau','impor-kesalahan']) {
+            await page.goto(`http://localhost/audit/${name}`);
+            assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `Halaman melebar ${name}@${width}`);
+            const clipped = await page.locator('.page-header .button, .nilai-impor-upload input, .nilai-impor-upload button, .nilai-impor-konteks dd').evaluateAll(els => els.filter(el => el.scrollWidth > el.clientWidth + 2).map(el => el.textContent.trim()));
+            assert.deepEqual(clipped,[],`Form impor terpotong ${name}@${width}`);
+            if (name === 'impor-kesalahan') {
+                assert.ok(await page.getByRole('button',{name:'Simpan sebagai draf'}).isDisabled());
+                assert.ok(await page.getByText('Dikelola melalui CBT.',{exact:false}).isVisible());
+            }
+            if (name === 'impor-pratinjau' && width < 900) {
+                const [lama, baru] = await page.locator('.nilai-impor-tabel tbody tr').first().locator('.nilai-impor-skor')
+                    .evaluateAll(cells => cells.map(cell => ({x: cell.offsetLeft, y: cell.offsetTop})));
+                assert.equal(lama.y, baru.y);
+                assert.ok(lama.x < baru.x);
+            }
+            if (width !== 320) await page.screenshot({path:`${output}/${name}-${width}.png`});
+        }
+    }
+    await page.goto('http://localhost/audit/kolektif');
+    await page.getByRole('link',{name:'Impor Excel',exact:true}).click();
+    const file = page.getByLabel('File Excel ekspor NUSA');
+    await file.setInputFiles('storage/framework/testing/input-nilai/export-nilai.xlsx');
+    const upload = page.waitForRequest(request => request.method() === 'POST' && new URL(request.url()).pathname === '/input-nilai/kolektif/impor-excel');
+    await page.getByRole('button',{name:'Pratinjau impor'}).click();
+    assert.match((await upload).headers()['content-type'], /multipart\/form-data/);
+    await page.waitForURL('**/audit/impor-pratinjau');
+    assert.ok(await page.getByText('92,45',{exact:true}).isVisible());
+    const confirmImport = page.waitForRequest(request => request.method() === 'POST' && /\/impor-excel\/[a-zA-Z0-9]{40}$/.test(new URL(request.url()).pathname));
+    await page.getByRole('button',{name:'Simpan sebagai draf'}).click();
+    assert.deepEqual([...new URLSearchParams((await confirmImport).postData()).keys()], ['_token']);
+
     assert.deepEqual(errors,[]);
-    console.log(JSON.stringify({result:'passed',widths:sizes.map(([width]) => width),pages:15,checks:['filters','direct-component','empty-state','no-overflow','horizontal-overview','full-width-table','no-table-horizontal-scroll','32-students','predikat-input','dependent-year-class','date-sort','collective-date-sort','component-creation','unsaved-cancel','unsaved-confirm','save-filters','decimal-input','publication-guard','sts-manual-dirty-guard','sts-manual-confirmation','sts-manual-submit']}));
+    console.log(JSON.stringify({result:'passed',widths:sizes.map(([width]) => width),pages:18,checks:['filters','direct-component','empty-state','no-overflow','horizontal-overview','full-width-table','no-table-horizontal-scroll','32-students','predikat-input','dependent-year-class','date-sort','collective-date-sort','component-creation','unsaved-cancel','unsaved-confirm','save-filters','decimal-input','publication-guard','sts-manual-dirty-guard','sts-manual-confirmation','sts-manual-submit','excel-upload','excel-preview','excel-confirmation']}));
 } finally { await browser.close(); }

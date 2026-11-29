@@ -523,7 +523,7 @@ class PaketSoalUjianTerpusatController extends Controller
 
             $paket->kelasUjianCbt()->updateOrCreate(
                 ['kelas_id' => $kelas->id],
-                ['komponen_nilai_id' => $komponenId],
+                $buatKomponen ? ['komponen_nilai_id' => $komponenId] : [],
             );
         }
     }

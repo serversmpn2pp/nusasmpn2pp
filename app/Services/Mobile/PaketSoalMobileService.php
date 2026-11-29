@@ -400,7 +400,7 @@ class PaketSoalMobileService
                 }
                 $komponenId = $komponen->id;
             }
-            $paket->kelasUjianCbt()->updateOrCreate(['kelas_id' => $kelas->id], ['komponen_nilai_id' => $komponenId]);
+            $paket->kelasUjianCbt()->updateOrCreate(['kelas_id' => $kelas->id], $buatKomponen ? ['komponen_nilai_id' => $komponenId] : []);
         }
     }
 }

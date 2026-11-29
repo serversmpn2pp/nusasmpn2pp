@@ -251,6 +251,7 @@
                 }
                 $pesertaTidakHadir = $item->pesertaSusulan ?? collect();
                 $calonManual = $item->pesertaCalonSusulanManual ?? collect();
+                $calonNilaiPengganti = $item->calonNilaiPengganti;
                 $calonBukaSusulan = $item->pesertaBukaSusulan ?? collect();
                 $riwayatPembukaan = $item->riwayatPembukaanSusulan ?? collect();
                 $calonSusulan = $pesertaTidakHadir->filter(function ($peserta) {
@@ -260,11 +261,12 @@
                     $lanjutanWaktuHabis = $peserta->susulanLanjutanMenungguJadwal();
 
                     return ($belumPernahMulai || $lanjutanWaktuHabis)
-                        && $peserta->status_susulan !== 'dijadwalkan'
+                        && ! in_array($peserta->status_susulan, ['dijadwalkan', \App\Models\PesertaUjianCbt::TANPA_SUSULAN_CBT], true)
                         && ! $peserta->nilai_siswa_id;
                 });
                 $susulanAktif = $pesertaTidakHadir->where('status_susulan', 'dijadwalkan');
                 $riwayatSusulan = $pesertaTidakHadir->whereIn('status_susulan', ['selesai', 'dibatalkan']);
+                $tanpaSusulan = $pesertaTidakHadir->where('status_susulan', \App\Models\PesertaUjianCbt::TANPA_SUSULAN_CBT);
             @endphp
             @if ($tampilkanPemisahSesi)
                 <div class="execution-session-divider" role="heading" aria-level="2">
@@ -421,6 +423,39 @@
                                             </div>
                                         </form>
                                     </details>
+                                @endif
+
+                                @if ($bolehAturSusulan && $calonNilaiPengganti->isNotEmpty())
+                                    <details class="retake-details">
+                                        <summary>Tanpa susulan CBT</summary>
+                                        <form class="retake-form" method="POST" action="{{ route('ujian-terpusat.susulan.tanpa-cbt', [$kegiatan, $item]) }}"
+                                            onsubmit="return confirm('Tetapkan siswa tanpa susulan CBT dan buka input nilai pengganti?')">
+                                            @csrf
+                                            <div class="field">
+                                                <label for="peserta_tanpa_susulan_{{ $item->id }}">Siswa yang tidak mengikuti CBT</label>
+                                                <select id="peserta_tanpa_susulan_{{ $item->id }}" name="peserta_tanpa_susulan_id" class="input" required>
+                                                    <option value="">Pilih siswa</option>
+                                                    @foreach ($calonNilaiPengganti as $pesertaPengganti)
+                                                        <option value="{{ $pesertaPengganti->id }}" @selected((string) old('peserta_tanpa_susulan_id') === (string) $pesertaPengganti->id)>{{ $pesertaPengganti->anggotaKelas?->siswa?->nama_lengkap }} · {{ $pesertaPengganti->kelasUjianCbt?->kelas?->nama }} · {{ $pesertaPengganti->labelStatusKehadiranUjian() }}</option>
+                                                    @endforeach
+                                                </select>
+                                            </div>
+                                            <div class="field">
+                                                <label for="alasan_tanpa_susulan_{{ $item->id }}">Alasan tanpa susulan CBT</label>
+                                                <input id="alasan_tanpa_susulan_{{ $item->id }}" name="alasan_tanpa_susulan" class="input" value="{{ old('alasan_tanpa_susulan') }}" minlength="5" maxlength="1000" required>
+                                            </div>
+                                            <div class="retake-form-actions"><button type="submit" class="button button-primary">Tetapkan tanpa susulan CBT</button></div>
+                                        </form>
+                                    </details>
+                                @endif
+
+                                @if ($tanpaSusulan->isNotEmpty())
+                                    <div class="retake-scheduled">
+                                        <h4>Tanpa susulan CBT</h4>
+                                        @foreach ($tanpaSusulan as $pesertaPengganti)
+                                            <p><strong>{{ $pesertaPengganti->anggotaKelas?->siswa?->nama_lengkap }}</strong> · {{ $pesertaPengganti->kelasUjianCbt?->kelas?->nama }}<br><span class="help-text">{{ $pesertaPengganti->catatan_susulan }}</span></p>
+                                        @endforeach
+                                    </div>
                                 @endif
 
                                 @if ($bolehAturSusulan && $calonSusulan->isNotEmpty())

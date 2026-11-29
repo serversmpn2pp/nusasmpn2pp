@@ -58,11 +58,14 @@ class PesertaUjianCbt extends Model
         'terblokir' => 'Terblokir',
     ];
 
+    public const TANPA_SUSULAN_CBT = 'tanpa_susulan';
+
     public const DAFTAR_STATUS_SUSULAN = [
         'menunggu_jadwal' => 'Menunggu jadwal',
         'dijadwalkan' => 'Dijadwalkan',
         'selesai' => 'Selesai',
         'dibatalkan' => 'Dibatalkan',
+        self::TANPA_SUSULAN_CBT => 'Tanpa susulan CBT',
     ];
 
     protected $fillable = [

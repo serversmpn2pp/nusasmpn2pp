@@ -21,6 +21,7 @@ use App\Services\Cbt\NotifikasiUjianTerpusatService;
 use App\Services\Cbt\PemeriksaBentrokUjianSusulan;
 use App\Services\Cbt\SelesaikanPengerjaanKedaluwarsaCbtService;
 use App\Services\Cbt\SinkronkanPelaksanaanUjianTerpusat;
+use App\Services\Nilai\NilaiPenggantiCbtService;
 use App\Services\Notifikasi\NotifikasiPenggunaService;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
@@ -112,8 +113,13 @@ class PelaksanaanNilaiUjianTerpusatController extends Controller
             ->filter(fn (JadwalUjianCbt $item) => $aksesPenuh || $item->ujianCbt?->dapatDikelolaOleh($request->user()))
             ->values();
         $kelompokPerTingkat = $kegiatanUjianCbt->kelompokPesertaKegiatanUjianCbt->keyBy('tingkat');
+        $bolehAturPengawas = $mode === 'pelaksanaan'
+            && $aksesPenuh
+            && $request->user()->memilikiIzin(['cbt.panitia', 'cbt.kelola']);
+        $bolehAturSusulan = $bolehAturPengawas;
+        $pengganti = app(NilaiPenggantiCbtService::class);
 
-        $jadwal->each(function (JadwalUjianCbt $item) use ($kelompokPerTingkat, $request, $aksesPenuh) {
+        $jadwal->each(function (JadwalUjianCbt $item) use ($kelompokPerTingkat, $request, $aksesPenuh, $bolehAturSusulan, $pengganti) {
             $paket = $item->ujianCbt;
             $kelompok = $kelompokPerTingkat->get($item->tingkat);
             $item->setRelation('ruangPelaksanaan', $kelompok?->ruangKegiatanUjianCbt ?? collect());
@@ -129,8 +135,11 @@ class PelaksanaanNilaiUjianTerpusatController extends Controller
                 : collect());
             $item->setAttribute('boleh_kelola_nilai', $paket?->dapatDikelolaOleh($request->user()) ?? false);
             $item->setAttribute('perlu_koreksi_manual', $paket ? $this->jumlahPerluKoreksiManual($paket->id) : 0);
+            $bolehTetapkanTanpaSusulan = $bolehAturSusulan && $paket && $pengganti->jadwalBerakhir($item, $paket);
             $item->setRelation('pesertaSusulan', $paket
                 ? $paket->pesertaUjianCbt()
+                    ->when($bolehTetapkanTanpaSusulan, fn ($query) => $pengganti->denganBuktiPengerjaan($query)
+                        ->with('sesiUjianCbt:id,waktu_selesai'))
                     ->with([
                         'anggotaKelas.siswa',
                         'kelasUjianCbt.kelas',
@@ -149,6 +158,10 @@ class PelaksanaanNilaiUjianTerpusatController extends Controller
                         $peserta->anggotaKelas?->siswa?->nama_lengkap ?? '',
                     ))
                     ->values()
+                : collect());
+            $item->setRelation('calonNilaiPengganti', $bolehTetapkanTanpaSusulan
+                ? $item->pesertaSusulan->filter(fn (PesertaUjianCbt $peserta) => $peserta->kelasUjianCbt?->komponen_nilai_id
+                    && $pengganti->dapatTetapkanTanpaSusulan($peserta))->values()
                 : collect());
             $item->setRelation('pesertaCalonSusulanManual', $paket
                 ? $paket->pesertaUjianCbt()
@@ -204,11 +217,6 @@ class PelaksanaanNilaiUjianTerpusatController extends Controller
 
         $paket = $jadwal->pluck('ujianCbt')->filter();
         $ruangOperasional = $jadwal->flatMap(fn (JadwalUjianCbt $item) => $item->ruangOperasional);
-        $bolehAturPengawas = $mode === 'pelaksanaan'
-            && $aksesPenuh
-            && $request->user()->memilikiIzin(['cbt.panitia', 'cbt.kelola']);
-        $bolehAturSusulan = $bolehAturPengawas;
-
         return view('ujian-terpusat.pelaksanaan-nilai.index', [
             'kegiatan' => $kegiatanUjianCbt,
             'jadwal' => $jadwal,
@@ -323,6 +331,7 @@ class PelaksanaanNilaiUjianTerpusatController extends Controller
         Request $request,
         KegiatanUjianCbt $kegiatanUjianCbt,
         JadwalUjianCbt $jadwalUjianCbt,
+        NilaiPenggantiCbtService $pengganti,
     ) {
         $this->pastikanBolehAturSusulan($request, $kegiatanUjianCbt, $jadwalUjianCbt);
 
@@ -342,11 +351,11 @@ class PelaksanaanNilaiUjianTerpusatController extends Controller
             ->unique()
             ->values();
 
-        $peserta = DB::transaction(function () use ($data, $jadwalUjianCbt, $pesertaIds, $request) {
+        $peserta = DB::transaction(function () use ($data, $jadwalUjianCbt, $pesertaIds, $request, $pengganti) {
             $daftar = PesertaUjianCbt::query()
                 ->where('ujian_cbt_id', $jadwalUjianCbt->ujian_cbt_id)
                 ->whereIn('id', $pesertaIds)
-                ->with('anggotaKelas.siswa')
+                ->with(['anggotaKelas.siswa', 'kelasUjianCbt'])
                 ->lockForUpdate()
                 ->get();
 
@@ -385,6 +394,11 @@ class PelaksanaanNilaiUjianTerpusatController extends Controller
                 if ($item->status_susulan === 'dijadwalkan') {
                     throw ValidationException::withMessages([
                         'peserta_manual_ids' => "{$nama} sudah memiliki jadwal ujian susulan.",
+                    ]);
+                }
+                if ($item->status_susulan === PesertaUjianCbt::TANPA_SUSULAN_CBT || $pengganti->nilaiPenggantiSudahTerisi($item)) {
+                    throw ValidationException::withMessages([
+                        'peserta_manual_ids' => "{$nama} sudah ditetapkan tanpa susulan atau memiliki nilai pada komponen CBT.",
                     ]);
                 }
             }
@@ -428,12 +442,49 @@ class PelaksanaanNilaiUjianTerpusatController extends Controller
         );
     }
 
+    public function tetapkanTanpaSusulan(
+        Request $request,
+        KegiatanUjianCbt $kegiatanUjianCbt,
+        JadwalUjianCbt $jadwalUjianCbt,
+        NilaiPenggantiCbtService $pengganti,
+    ) {
+        $this->pastikanBolehAturSusulan($request, $kegiatanUjianCbt, $jadwalUjianCbt);
+        $data = $request->validate([
+            'peserta_tanpa_susulan_id' => ['required', 'integer', 'min:1'],
+            'alasan_tanpa_susulan' => ['required', 'string', 'min:5', 'max:1000'],
+        ]);
+
+        DB::transaction(function () use ($data, $request, $jadwalUjianCbt, $pengganti) {
+            $jadwal = JadwalUjianCbt::query()->lockForUpdate()->findOrFail($jadwalUjianCbt->id);
+            $paket = $jadwal->ujianCbt()->firstOrFail();
+            $peserta = $pengganti->denganBuktiPengerjaan($paket->pesertaUjianCbt()->getQuery())
+                ->with(['kelasUjianCbt', 'sesiUjianCbt'])->lockForUpdate()->findOrFail($data['peserta_tanpa_susulan_id']);
+            if (! $pengganti->jadwalBerakhir($jadwal, $paket) || ! $pengganti->dapatTetapkanTanpaSusulan($peserta)
+                || ! $peserta->kelasUjianCbt?->komponen_nilai_id) {
+                throw ValidationException::withMessages([
+                    'peserta_tanpa_susulan_id' => 'Keputusan hanya untuk siswa yang tidak mengikuti CBT setelah jadwal utama berakhir dan tidak memiliki jadwal susulan aktif.',
+                ]);
+            }
+
+            $peserta->update([
+                'status_susulan' => PesertaUjianCbt::TANPA_SUSULAN_CBT,
+                'catatan_susulan' => $data['alasan_tanpa_susulan'],
+                'susulan_ditetapkan_pada' => now(),
+                'susulan_ditetapkan_oleh_pengguna_id' => $request->user()->id,
+                'token_susulan' => null,
+            ]);
+        }, 3);
+
+        return back()->with('berhasil', 'Siswa ditetapkan tanpa susulan CBT. Guru mapel dapat mengisi nilai pengganti melalui Input Nilai.');
+    }
+
     public function jadwalkanSusulan(
         Request $request,
         KegiatanUjianCbt $kegiatanUjianCbt,
         JadwalUjianCbt $jadwalUjianCbt,
         NotifikasiPenggunaService $notifikasi,
         PemeriksaBentrokUjianSusulan $pemeriksaBentrok,
+        NilaiPenggantiCbtService $pengganti,
     ) {
         $this->pastikanBolehAturSusulan($request, $kegiatanUjianCbt, $jadwalUjianCbt);
 
@@ -489,6 +540,7 @@ class PelaksanaanNilaiUjianTerpusatController extends Controller
             $mulai,
             $selesai,
             $pemeriksaBentrok,
+            $pengganti,
         ) {
             KegiatanUjianCbt::query()->whereKey($kegiatanUjianCbt->id)->lockForUpdate()->firstOrFail();
             $pemeriksaBentrok->pastikanTidakBentrok(
@@ -501,7 +553,7 @@ class PelaksanaanNilaiUjianTerpusatController extends Controller
             $daftar = PesertaUjianCbt::query()
                 ->where('ujian_cbt_id', $jadwalUjianCbt->ujian_cbt_id)
                 ->whereIn('id', $pesertaIds)
-                ->with(['anggotaKelas.siswa', 'ujianCbt.mataPelajaran'])
+                ->with(['anggotaKelas.siswa', 'kelasUjianCbt', 'ujianCbt.mataPelajaran'])
                 ->lockForUpdate()
                 ->get();
 
@@ -513,6 +565,12 @@ class PelaksanaanNilaiUjianTerpusatController extends Controller
 
             foreach ($daftar as $item) {
                 $lanjutanWaktuHabis = $item->susulanLanjutanMenungguJadwal();
+
+                if ($item->status_susulan === PesertaUjianCbt::TANPA_SUSULAN_CBT || $pengganti->nilaiPenggantiSudahTerisi($item)) {
+                    throw ValidationException::withMessages([
+                        'peserta_ids' => "{$item->anggotaKelas?->siswa?->nama_lengkap} sudah ditetapkan tanpa susulan atau memiliki nilai pada komponen CBT.",
+                    ]);
+                }
 
                 if (! $lanjutanWaktuHabis && ! in_array($item->status_kehadiran_ujian, ['sakit', 'izin', 'alfa'], true)) {
                     throw ValidationException::withMessages([
