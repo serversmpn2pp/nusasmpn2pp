@@ -7,6 +7,7 @@ use App\Models\NilaiSiswa;
 use App\Models\SoalUjianCbt;
 use App\Models\UjianCbt;
 use App\Services\Nilai\PublikasiNilaiService;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -31,10 +32,9 @@ class TerapkanNilaiCbtService
         if ($ujianCbt->jenisUjianCbt?->kode === 'SIMULASI_CBT') {
             throw ValidationException::withMessages(['nilai' => 'Hasil Simulasi CBT hanya untuk latihan dan tidak masuk nilai akademik.']);
         }
-        $soalUjian = $this->ambilSoalUjian($ujianCbt);
-        $bobotTotal = round($soalUjian->sum(fn (SoalUjianCbt $item) => (float) $item->bobot), 2);
+        $penilaian = $this->penilaian($ujianCbt);
 
-        if ($soalUjian->isEmpty() || $bobotTotal <= 0) {
+        if ($penilaian['bobot'] <= 0) {
             throw ValidationException::withMessages([
                 'nilai' => $ujianCbt->asesmenKelas()
                     ? 'Nilai belum dapat dimasukkan karena asesmen belum memiliki soal berbobot.'
@@ -43,30 +43,13 @@ class TerapkanNilaiCbtService
         }
 
         $this->koreksiOtomatis->koreksiUjian($ujianCbt);
-        $soalOtomatisIds = $soalUjian
-            ->filter(fn (SoalUjianCbt $item) => in_array(
-                $item->soalCbt?->jenis_soal,
-                KoreksiOtomatisCbtService::JENIS_OTOMATIS,
-                true,
-            ))
-            ->pluck('id')
-            ->all();
-        $soalManualIds = $soalUjian
-            ->reject(fn (SoalUjianCbt $item) => in_array(
-                $item->soalCbt?->jenis_soal,
-                KoreksiOtomatisCbtService::JENIS_OTOMATIS,
-                true,
-            ))
-            ->pluck('id')
-            ->all();
-        $soalUjianIds = $soalUjian->pluck('id')->all();
         $pesertaUjian = $ujianCbt->pesertaUjianCbt()
             ->with([
                 'kelasUjianCbt.komponenNilai',
                 'anggotaKelas.siswa',
                 'jawabanPesertaUjianCbt' => fn ($query) => $query->whereIn(
                     'soal_ujian_cbt_id',
-                    $soalUjianIds,
+                    $penilaian['ids'],
                 ),
             ])
             ->lockForUpdate()->get();
@@ -84,10 +67,7 @@ class TerapkanNilaiCbtService
             $ujianCbt,
             $penggunaId,
             $pesertaUjian,
-            $soalOtomatisIds,
-            $soalManualIds,
-            $soalUjianIds,
-            $bobotTotal,
+            $penilaian,
             &$ringkasan,
             $cakupanNilaiBerubah,
         ) {
@@ -117,41 +97,23 @@ class TerapkanNilaiCbtService
                     continue;
                 }
 
-                $jawaban = $peserta->jawabanPesertaUjianCbt->keyBy('soal_ujian_cbt_id');
-                $perluKoreksiOtomatis = collect($soalOtomatisIds)
-                    ->filter(fn ($id) => ! $jawaban->has($id) || is_null($jawaban[$id]->skor))
-                    ->count();
-                $perluKoreksiManual = collect($soalManualIds)
-                    ->filter(fn ($id) => $jawaban->has($id)
-                        && ! is_null($jawaban[$id]->jawaban)
-                        && is_null($jawaban[$id]->skor))
-                    ->count();
-
-                if ($perluKoreksiOtomatis > 0) {
-                    $ringkasan['perlu_koreksi_otomatis']++;
+                $hasil = $this->nilaiDariJawaban($peserta->jawabanPesertaUjianCbt, $penilaian);
+                if ($hasil['alasan'] !== null) {
+                    $ringkasan[$hasil['alasan']]++;
 
                     continue;
                 }
 
-                if ($perluKoreksiManual > 0) {
-                    $ringkasan['perlu_koreksi_manual']++;
-
-                    continue;
-                }
-
-                $skorTotal = $jawaban
-                    ->filter(fn (JawabanPesertaUjianCbt $item) => in_array(
-                        (int) $item->soal_ujian_cbt_id,
-                        $soalUjianIds,
-                        true,
-                    ))
-                    ->sum(fn (JawabanPesertaUjianCbt $item) => (float) ($item->skor ?? 0));
-                $nilai = max(0, min(100, round(($skorTotal / $bobotTotal) * 100, 2)));
                 $nilaiSiswa = NilaiSiswa::query()->lockForUpdate()->firstOrNew([
                     'komponen_nilai_id' => $komponenNilai->id,
                     'siswa_id' => $siswaId,
                 ]);
-                $nilaiSiswa->nilai = $nilai;
+                if ($nilaiSiswa->nilai_remedial_sts !== null && (int) $peserta->nilai_siswa_id !== (int) $nilaiSiswa->id) {
+                    $ringkasan['tujuan_tidak_valid']++;
+
+                    continue;
+                }
+                $nilaiSiswa->nilai = $hasil['nilai'];
 
                 if (blank($nilaiSiswa->catatan) || str_starts_with((string) $nilaiSiswa->catatan, 'Diterapkan dari CBT ')) {
                     $nilaiSiswa->catatan = "Diterapkan dari CBT {$ujianCbt->kode}.";
@@ -209,13 +171,56 @@ class TerapkanNilaiCbtService
         return $pesan;
     }
 
-    private function ambilSoalUjian(UjianCbt $ujianCbt)
+    public function nilaiJawabanTersimpan(UjianCbt $ujianCbt, Collection $pesertaIds): Collection
     {
-        return $ujianCbt->soalUjianCbt()
+        if ($pesertaIds->isEmpty()) {
+            return collect();
+        }
+
+        $penilaian = $this->penilaian($ujianCbt);
+        if ($penilaian['bobot'] <= 0) {
+            return collect();
+        }
+
+        $jawaban = JawabanPesertaUjianCbt::query()->whereIntegerInRaw('peserta_ujian_cbt_id', $pesertaIds)
+            ->whereIntegerInRaw('soal_ujian_cbt_id', $penilaian['ids'])
+            ->get(['peserta_ujian_cbt_id', 'soal_ujian_cbt_id', 'skor', 'jawaban'])->groupBy('peserta_ujian_cbt_id');
+
+        return $pesertaIds->mapWithKeys(fn ($id) => [$id => $this->nilaiDariJawaban($jawaban->get($id, collect()), $penilaian)['nilai']]);
+    }
+
+    private function penilaian(UjianCbt $ujianCbt): array
+    {
+        $soal = $ujianCbt->soalUjianCbt()
             ->with('soalCbt')
             ->get()
             ->sortBy(fn (SoalUjianCbt $item) => sprintf('%05d|%08d', $item->nomor_urut ?? 9999, $item->id))
             ->values()
             ->take($ujianCbt->jumlah_soal);
+        [$otomatis, $manual] = $soal->partition(fn (SoalUjianCbt $item) => in_array(
+            $item->soalCbt?->jenis_soal, KoreksiOtomatisCbtService::JENIS_OTOMATIS, true,
+        ));
+
+        return [
+            'ids' => $soal->pluck('id')->all(),
+            'otomatis' => $otomatis->pluck('id'),
+            'manual' => $manual->pluck('id'),
+            'bobot' => round($soal->sum(fn (SoalUjianCbt $item) => (float) $item->bobot), 2),
+        ];
+    }
+
+    private function nilaiDariJawaban(Collection $jawaban, array $penilaian): array
+    {
+        $jawaban = $jawaban->keyBy('soal_ujian_cbt_id');
+        if ($penilaian['otomatis']->contains(fn ($id) => $jawaban->get($id)?->skor === null)) {
+            return ['alasan' => 'perlu_koreksi_otomatis', 'nilai' => null];
+        }
+        if ($penilaian['manual']->contains(fn ($id) => ($item = $jawaban->get($id))?->jawaban !== null && $item->skor === null)) {
+            return ['alasan' => 'perlu_koreksi_manual', 'nilai' => null];
+        }
+
+        $skor = $jawaban->sum(fn (JawabanPesertaUjianCbt $item) => (float) ($item->skor ?? 0));
+
+        return ['alasan' => null, 'nilai' => max(0, min(100, round($skor / $penilaian['bobot'] * 100, 2)))];
     }
 }

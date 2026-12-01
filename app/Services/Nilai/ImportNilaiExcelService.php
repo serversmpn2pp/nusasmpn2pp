@@ -130,7 +130,7 @@ class ImportNilaiExcelService
                 } elseif ((int) $anggota->get($id) !== $siswa['id']) {
                     $catat($alamat, 'Siswa tidak lagi tercatat aktif dalam kelas ini.');
                 } elseif ($alasan = $this->kolektif->alasanTerkunci($komponenAktif)) {
-                    $catat($alamat, $alasan.'. Nilai tidak dapat diimpor.');
+                    $catat($alamat, rtrim($alasan, '.').'. Nilai tidak dapat diimpor.');
                 } else {
                     $sekarang = $tersimpan->get($siswa['id'])?->get($item['id'])?->{$predikat ? 'predikat' : 'nilai'};
                     if ($nilai === $sekarang) {

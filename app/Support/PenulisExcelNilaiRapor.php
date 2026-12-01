@@ -99,11 +99,12 @@ class PenulisExcelNilaiRapor
             $nilaiAwal = [];
             foreach ($komponen as $i => $data) {
                 $nilai = $nilaiPerKomponen[$data->id]->get($anggota->siswa_id);
-                $isi = $predikat ? $nilai?->predikat : ($nilai?->nilai === null ? null : (float) $nilai->nilai);
+                $angka = $nilai?->nilaiAkademik();
+                $isi = $predikat ? $nilai?->predikat : ($angka === null ? null : (float) $angka);
                 $kolom = $this->kolom($i + 4);
                 $baris[$nomor][$kolom] = $this->sel($isi, $predikat ? 6 : 5);
                 if ($isi !== null) {
-                    $nilaiAwal[$kolom] = $predikat ? $isi : $nilai->nilai;
+                    $nilaiAwal[$kolom] = $predikat ? $isi : $angka;
                 }
                 if (is_float($isi)) {
                     $kode = $data->jenis_komponen;

@@ -6,10 +6,10 @@ use App\Models\FolderSoalCbt;
 use App\Models\GuruMataPelajaran;
 use App\Models\JadwalUjianCbt;
 use App\Models\KegiatanUjianCbt;
-use App\Models\KomponenNilai;
 use App\Models\Pengguna;
 use App\Models\SoalCbt;
 use App\Models\UjianCbt;
+use App\Services\Cbt\SinkronkanKomponenUjianTerpusat;
 use App\Services\Cbt\SinkronkanPelaksanaanUjianTerpusat;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
@@ -175,6 +175,7 @@ class PaketSoalUjianTerpusatController extends Controller
         Request $request,
         JadwalUjianCbt $jadwalUjianCbt,
         SinkronkanPelaksanaanUjianTerpusat $sinkronisasi,
+        SinkronkanKomponenUjianTerpusat $komponen,
     ) {
         $relasiJadwal = [
             'kegiatanUjianCbt.jenisUjianCbt',
@@ -211,7 +212,7 @@ class PaketSoalUjianTerpusatController extends Controller
             ]);
         }
 
-        $status = DB::transaction(function () use ($request, $jadwalUjianCbt, $soalTerpilih, $data, $relasiJadwal, $sinkronisasi) {
+        $status = DB::transaction(function () use ($request, $jadwalUjianCbt, $soalTerpilih, $data, $relasiJadwal, $sinkronisasi, $komponen) {
             $jadwalUjianCbt = JadwalUjianCbt::query()->with($relasiJadwal)->lockForUpdate()->findOrFail($jadwalUjianCbt->id);
             abort_unless($this->bolehMengelola($request->user(), $jadwalUjianCbt), 403);
             $this->pastikanPaketBelumDikerjakan($jadwalUjianCbt->ujianCbt);
@@ -250,7 +251,7 @@ class PaketSoalUjianTerpusatController extends Controller
                 );
             }
 
-            $this->sinkronkanKelasDanKomponen($paket, $jadwalUjianCbt, $paketSiap);
+            $komponen->sinkronkan($paket, $jadwalUjianCbt, $paketSiap);
             $jadwalUjianCbt->update([
                 'ujian_cbt_id' => $paket->id,
                 'status' => $paketSiap ? 'siap' : 'draft',
@@ -258,7 +259,7 @@ class PaketSoalUjianTerpusatController extends Controller
             $sinkronisasi->sinkronkanJadwal($jadwalUjianCbt->fresh(), $request->user());
 
             return $status;
-        });
+        }, 3);
 
         $pesan = $status === 'terjadwal'
             ? 'Paket soal berhasil diterbitkan dan siap digunakan pada jadwal ini.'
@@ -470,62 +471,6 @@ class PaketSoalUjianTerpusatController extends Controller
             'petunjuk' => 'Baca setiap soal dengan teliti. Pastikan jawaban tersimpan sebelum mengakhiri ujian.',
             'keterangan' => 'Dibuat otomatis dari Jadwal Ujian Terpusat.',
         ];
-    }
-
-    private function sinkronkanKelasDanKomponen(UjianCbt $paket, JadwalUjianCbt $jadwal, bool $buatKomponen): void
-    {
-        $paket->kelasUjianCbt()->whereNotIn('kelas_id', $jadwal->kelas->modelKeys())->delete();
-        $jenisKomponen = match ($jadwal->kegiatanUjianCbt->jenisUjianCbt?->kode) {
-            'STS' => 'sts',
-            'SAS', 'SAJ' => 'sas_saj',
-            default => 'sumatif',
-        };
-
-        foreach ($jadwal->kelas as $kelas) {
-            $komponenId = null;
-            $guruMapel = GuruMataPelajaran::query()
-                ->where('tahun_pelajaran_id', $jadwal->kegiatanUjianCbt->tahun_pelajaran_id)
-                ->where('mata_pelajaran_id', $jadwal->mata_pelajaran_id)
-                ->where('kelas_id', $kelas->id)
-                ->where('aktif', true)
-                ->orderBy('id')
-                ->first();
-
-            if ($buatKomponen && $guruMapel && $jadwal->kegiatanUjianCbt->jenisUjianCbt?->dapat_diterapkan_ke_nilai) {
-                $komponen = KomponenNilai::query()
-                    ->where('guru_mata_pelajaran_id', $guruMapel->id)
-                    ->where('semester', $jadwal->kegiatanUjianCbt->semester)
-                    ->where('jenis_komponen', $jenisKomponen)
-                    ->when($jenisKomponen === 'sumatif', fn (Builder $query) => $query->where('nama', $jadwal->kegiatanUjianCbt->nama))
-                    ->first();
-
-                if (! $komponen) {
-                    $komponen = KomponenNilai::create([
-                        'guru_mata_pelajaran_id' => $guruMapel->id,
-                        'semester' => $jadwal->kegiatanUjianCbt->semester,
-                        'jenis_komponen' => $jenisKomponen,
-                        'nama' => $jadwal->kegiatanUjianCbt->nama,
-                        'tanggal_penilaian' => $jadwal->tanggal,
-                        'urutan' => ((int) KomponenNilai::where('guru_mata_pelajaran_id', $guruMapel->id)->where('semester', $jadwal->kegiatanUjianCbt->semester)->max('urutan')) + 1,
-                        'aktif' => true,
-                        'keterangan' => 'Dibuat otomatis dari Ujian Terpusat CBT.',
-                    ]);
-                } elseif (! $komponen->aktif) {
-                    $komponen->update([
-                        'aktif' => true,
-                        'tanggal_penilaian' => $jadwal->tanggal,
-                        'keterangan' => 'Diaktifkan kembali dari Ujian Terpusat CBT.',
-                    ]);
-                }
-
-                $komponenId = $komponen->id;
-            }
-
-            $paket->kelasUjianCbt()->updateOrCreate(
-                ['kelas_id' => $kelas->id],
-                $buatKomponen ? ['komponen_nilai_id' => $komponenId] : [],
-            );
-        }
     }
 
     private function paketSiap(?UjianCbt $paket): bool

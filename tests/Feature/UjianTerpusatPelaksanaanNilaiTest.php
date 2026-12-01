@@ -12,6 +12,7 @@ use App\Models\JenisUjianCbt;
 use App\Models\KegiatanUjianCbt;
 use App\Models\Kelas;
 use App\Models\KelasUjianCbt;
+use App\Models\KomponenNilai;
 use App\Models\MataPelajaran;
 use App\Models\NilaiSiswa;
 use App\Models\PanitiaUjianCbt;
@@ -56,6 +57,44 @@ class UjianTerpusatPelaksanaanNilaiTest extends TestCase
         $this->artisan('migrate:fresh');
     }
 
+    public function test_sas_sisa_kosong_tidak_aktif_sampai_dipakai_kembali_paket_baru(): void
+    {
+        $data = $this->buatFondasi();
+        $data['kegiatan']->update(['nama' => 'SAS Uji', 'jenis_ujian_cbt_id' => JenisUjianCbt::where('kode', 'SAS')->value('id')]);
+        $guru = $data['kelas']->guruMataPelajaran()->firstOrFail();
+        $kelasB = Kelas::create(['tahun_pelajaran_id' => $data['tahun']->id, 'nama' => 'VII.B', 'tingkat' => 7, 'aktif' => true]);
+        $guruB = $guru->replicate();
+        $guruB->kelas_id = $kelasB->id;
+        $guruB->save();
+        $data['jadwal']->kelas()->attach($kelasB);
+        $atribut = ['nama' => 'SAS Uji', 'jenis_komponen' => 'sas_saj', 'semester' => 'ganjil', 'aktif' => true,
+            'tanggal_penilaian' => '2026-09-16', 'keterangan' => 'Dibuat otomatis dari Ujian Terpusat CBT.'];
+        $sisa = $guru->komponenNilai()->create($atribut);
+        $bercatatan = $guruB->komponenNilai()->create($atribut);
+        $catatan = $bercatatan->nilaiSiswa()->create(['siswa_id' => $data['anggota'][0]->siswa_id, 'catatan' => 'Ada bukti yang harus dijaga.']);
+
+        $migrasi = require database_path('migrations/2026_12_02_000001_pertahankan_asal_komponen_cbt_terpusat.php');
+        $migrasi->down();
+        $migrasi->up();
+        $this->assertFalse($sisa->fresh()->aktif);
+        $this->assertTrue($sisa->fresh()->dikelola_cbt_terpusat);
+        $this->assertTrue($bercatatan->fresh()->aktif);
+        $this->assertSame('Ada bukti yang harus dijaga.', $catatan->fresh()->catatan);
+
+        $this->actingAs($data['admin'])->put(route('paket-soal-terpusat.update', $data['jadwal']), ['aksi' => 'draf', 'soal' => []])
+            ->assertSessionHasNoErrors()->assertRedirect();
+        $this->assertFalse($sisa->fresh()->aktif);
+        $jadwal = $this->terbitkanPaketUntukSusulan($data, 'SAS-SISA-UJI');
+        $tautan = $jadwal->ujianCbt->kelasUjianCbt()->where('kelas_id', $data['kelas']->id)->firstOrFail();
+        $this->assertSame($sisa->id, $tautan->komponen_nilai_id);
+        $this->assertTrue($sisa->fresh()->aktif);
+        $this->assertTrue($sisa->fresh()->dikelola_cbt_terpusat);
+        $this->assertSame('2026-09-15', $sisa->fresh()->tanggal_penilaian->toDateString());
+        $this->assertDatabaseCount('komponen_nilai', 2);
+        $this->assertDatabaseCount('nilai_siswa', 1);
+        $this->assertTrue($catatan->fresh()->nilai === null);
+    }
+
     public function test_paket_terbit_menyinkronkan_peserta_ruang_dan_tampil_di_akun_siswa(): void
     {
         $data = $this->buatFondasi();
@@ -87,6 +126,7 @@ class UjianTerpusatPelaksanaanNilaiTest extends TestCase
             ->assertRedirect();
 
         $paket = UjianCbt::query()->where('alur', 'terpusat')->firstOrFail();
+        $this->assertTrue($paket->kelasUjianCbt()->firstOrFail()->komponenNilai->dikelola_cbt_terpusat);
         $this->assertSame('2026-09-15 07:30', $paket->tanggal_mulai?->format('Y-m-d H:i'));
         $this->assertSame('2026-09-15 09:00', $paket->tanggal_selesai?->format('Y-m-d H:i'));
         $this->assertSame(90, $paket->durasi_menit);

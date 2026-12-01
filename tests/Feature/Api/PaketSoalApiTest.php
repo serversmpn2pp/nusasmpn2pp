@@ -37,6 +37,9 @@ class PaketSoalApiTest extends TestCase
     public function test_admin_dapat_menyusun_mengurutkan_dan_menerbitkan_paket_native(): void
     {
         $data = $this->fondasi();
+        $data['jadwal']->kegiatanUjianCbt()->update(['jenis_ujian_cbt_id' => JenisUjianCbt::where('kode', 'SAS')->value('id')]);
+        $penugasan = GuruMataPelajaran::where('mata_pelajaran_id', $data['mapel']->id)->firstOrFail();
+        $sas = $penugasan->komponenNilai()->create(['nama' => 'SAS lama', 'jenis_komponen' => 'sas_saj', 'semester' => 'ganjil', 'aktif' => false]);
         $satu = $this->soal($data['tahun'], $data['mapel'], 'SOAL-MOB-1', 'mudah');
         $dua = $this->soal($data['tahun'], $data['mapel'], 'SOAL-MOB-2', 'sulit');
         $token = $this->token($data['admin']);
@@ -69,6 +72,10 @@ class PaketSoalApiTest extends TestCase
         $this->assertSame([$dua->id, $satu->id], $paket->soalUjianCbt()->orderBy('nomor_urut')->pluck('soal_cbt_id')->all());
         $this->assertSame(['3.00', '1.00'], $paket->soalUjianCbt()->orderBy('nomor_urut')->pluck('bobot')->all());
         $this->assertDatabaseHas('jadwal_ujian_cbt', ['id' => $data['jadwal']->id, 'status' => 'siap']);
+        $this->assertSame($sas->id, $paket->kelasUjianCbt()->firstOrFail()->komponen_nilai_id);
+        $this->assertTrue($sas->fresh()->aktif);
+        $this->assertTrue($sas->fresh()->dikelola_cbt_terpusat);
+        $this->assertDatabaseCount('komponen_nilai', 1);
     }
 
     public function test_guru_hanya_melihat_paket_dalam_cakupan_penugasannya(): void

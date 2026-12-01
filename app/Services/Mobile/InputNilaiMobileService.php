@@ -164,7 +164,7 @@ class InputNilaiMobileService
             : $nilai->nilai !== null);
         $rataRata = $menggunakanPredikat
             ? null
-            : $terisi->avg(fn (NilaiSiswa $nilai) => (float) $nilai->nilai);
+            : $terisi->avg(fn (NilaiSiswa $nilai) => (float) $nilai->nilaiAkademik());
 
         return [
             'jumlah_siswa' => $anggotaKelas->count(),
@@ -266,6 +266,8 @@ class InputNilaiMobileService
 
     private function ringkasSiswa(AnggotaKelas $anggota, ?NilaiSiswa $nilai): array
     {
+        $angka = $nilai?->nilaiAkademik();
+
         return [
             'anggota_kelas_id' => (int) $anggota->id,
             'nomor_absen' => $anggota->nomor_absen,
@@ -275,7 +277,7 @@ class InputNilaiMobileService
                 'nis' => $anggota->siswa?->nis,
                 'nisn' => $anggota->siswa?->nisn,
             ],
-            'nilai' => $nilai?->nilai === null ? null : (float) $nilai->nilai,
+            'nilai' => $angka === null ? null : (float) $angka,
             'predikat' => $nilai?->predikat,
             'catatan' => $nilai?->catatan,
         ];

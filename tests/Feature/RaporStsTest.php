@@ -17,10 +17,12 @@ use App\Models\NilaiSiswa;
 use App\Models\Pegawai;
 use App\Models\PengaturanAbsensi;
 use App\Models\PengecualianRaporSts;
+use App\Models\PublikasiNilaiSiswa;
 use App\Models\Pengguna;
 use App\Models\Peran;
 use App\Models\PesertaUjianCbt;
 use App\Models\RaporStsKelas;
+use App\Models\RiwayatRemedialSts;
 use App\Models\Siswa;
 use App\Models\SoalCbt;
 use App\Models\TahunPelajaran;
@@ -28,9 +30,11 @@ use App\Models\UjianCbt;
 use App\Services\Absensi\KoreksiPresensiSiswaService;
 use App\Services\Cbt\KoreksiOtomatisCbtService;
 use App\Services\Cbt\PengacakPenyajianCbt;
+use App\Services\Cbt\RekapHasilUjianCbtService;
 use App\Services\Cbt\TerapkanNilaiCbtService;
 use App\Services\Nilai\LegerStsService;
 use App\Services\Nilai\RaporStsService;
+use App\Services\Nilai\RekapNilaiRaporService;
 use App\Services\Nilai\StsManualService;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\File;
@@ -489,6 +493,377 @@ class RaporStsTest extends TestCase
             File::ensureDirectoryExists($dir);
             File::put($dir.'/'.$nama.'.html', $html);
         }
+    }
+
+    public function test_remedial_sts_tanpa_batas_kkm_digunakan_di_rapor_leger_dan_rekap_tanpa_mengubah_cbt(): void
+    {
+        $d = $this->fondasi();
+        $d['ujian']->update(['kkm' => 75]);
+        $komponen = $this->terapkanNilaiFondasi($d);
+        $guru = $this->akunGuru($d['guru'], 'guru_mapel');
+        $this->actingAs($guru);
+        $siswa = $d['anggota'][1];
+        $nilaiAsli = $d['peserta'][1]->fresh()->nilaiSiswa;
+        $jawabanAsli = $d['peserta'][1]->jawabanPesertaUjianCbt()->get()->toArray();
+        $publikasi = PublikasiNilaiSiswa::create([
+            'guru_mata_pelajaran_id' => $komponen->guru_mata_pelajaran_id, 'semester' => 'ganjil',
+            'dipublikasikan' => true, 'dipublikasikan_pada' => now(),
+        ]);
+
+        $input = $this->get(route('input-nilai.index', ['komponen_nilai_id' => $komponen->id]))
+            ->assertOk()->assertSeeText('Catat Remedial STS');
+        $this->captureInputNilaiCbt('remedial-input', $input->getContent());
+        $daftar = $this->get(route('input-nilai.remedial-sts.index', $komponen))->assertOk()->assertSeeText('Bima Contoh');
+        $this->captureInputNilaiCbt('remedial-daftar', $daftar->getContent());
+        $url = route('input-nilai.remedial-sts.index', [$komponen, 'anggota_id' => $siswa->id]);
+        $formulir = $this->get($url)->assertOk()->assertSeeText('Catat remedial: Bima Contoh');
+        $this->captureInputNilaiCbt('remedial-formulir', $formulir->getContent());
+        $masukan = $this->dataRemedial($formulir->viewData('sidik'), '86,50');
+        $this->from($url)->post(route('input-nilai.remedial-sts.store', [$komponen, $siswa->id]), $masukan)
+            ->assertSessionHasNoErrors()->assertRedirect($url);
+        $respons = $this->get($url)->assertOk()->assertSeeText('Nilai STS yang dipakai: 86,50')
+            ->assertSeeText('Riwayat remedial')->assertSeeText($masukan['alasan']);
+        $this->captureInputNilaiCbt('remedial-tersimpan', $respons->getContent());
+        $this->assertSame('0.00', $nilaiAsli->fresh()->nilai);
+        $this->assertSame('86.50', $nilaiAsli->fresh()->nilaiAkademik());
+        $this->assertTrue($nilaiAsli->updated_at->equalTo($nilaiAsli->fresh()->updated_at));
+        $this->assertSame($jawabanAsli, $d['peserta'][1]->jawabanPesertaUjianCbt()->get()->toArray());
+        $this->assertFalse($publikasi->fresh()->dipublikasikan);
+        $this->assertDatabaseHas('riwayat_remedial_sts', [
+            'siswa_id' => $siswa->siswa_id, 'komponen_nilai_id' => $komponen->id, 'nilai_siswa_id' => $nilaiAsli->id,
+            'peserta_ujian_cbt_id' => $d['peserta'][1]->id, 'dicatat_oleh_pengguna_id' => $guru->id,
+            'nilai_awal' => 0, 'sumber_nilai_awal' => 'cbt', 'nilai_remedial_sebelum' => null, 'nilai_remedial' => 86.5, 'nilai_dipakai' => 86.5,
+            'alasan' => $masukan['alasan'],
+        ]);
+        $this->assertSame($masukan['tanggal_remedial'], RiwayatRemedialSts::firstOrFail()->tanggal_remedial->toDateString());
+
+        $rapor = app(RaporStsService::class)->bangun($d['kegiatan'], $d['kelas']);
+        $this->assertSame([100.0, 86.5], $rapor['baris']->pluck('rata')->all());
+        $this->assertSame('Final - Remedial STS', $rapor['baris'][1]['nilai'][0]['status']);
+        $this->assertSame(93.25, app(LegerStsService::class)->bangun($d['kegiatan'], $d['kelas'])['ringkasan']['rata_kelas']);
+        $rekap = app(RekapNilaiRaporService::class)->untukPenugasan($komponen->guruMataPelajaran, 'ganjil');
+        $this->assertSame(1, $rekap['jumlahKomponen']['sts']);
+        $this->assertSame(86.5, $rekap['rekapNilai'][1]['kategori']['sts']['rata']);
+        $cbt = app(RekapHasilUjianCbtService::class)->bangun($d['ujian'], $d['ujian']->kelasUjianCbt()->get());
+        $this->assertSame(0.0, $cbt['rekapHasil'][1]['nilai']);
+        app(TerapkanNilaiCbtService::class)->terapkan($d['ujian'], $d['admin']->id);
+        $this->assertSame('86.50', $nilaiAsli->fresh()->nilaiAkademik());
+        $this->assertSame('0.00', $nilaiAsli->fresh()->nilai);
+    }
+
+    public function test_remedial_lebih_rendah_tidak_menurunkan_nilai_dan_tidak_membatalkan_publikasi(): void
+    {
+        $d = $this->fondasi();
+        $komponen = $this->terapkanNilaiFondasi($d);
+        $siswa = $d['anggota'][0];
+        $publikasi = PublikasiNilaiSiswa::create(['guru_mata_pelajaran_id' => $komponen->guru_mata_pelajaran_id,
+            'semester' => 'ganjil', 'dipublikasikan' => true, 'dipublikasikan_pada' => now()]);
+        $this->actingAs($this->akunGuru($d['guru'], 'guru_mapel'));
+        $url = route('input-nilai.remedial-sts.index', [$komponen, 'anggota_id' => $siswa->id]);
+        $sidik = $this->get($url)->assertOk()->viewData('sidik');
+        $this->post(route('input-nilai.remedial-sts.store', [$komponen, $siswa->id]), $this->dataRemedial($sidik, '71'))
+            ->assertSessionHasNoErrors()->assertRedirect($url);
+        $this->assertTrue($publikasi->fresh()->dipublikasikan);
+        $this->assertSame('100.00', $d['peserta'][0]->fresh()->nilaiSiswa->nilaiAkademik());
+        $this->assertDatabaseHas('riwayat_remedial_sts', ['siswa_id' => $siswa->siswa_id, 'nilai_remedial' => 71, 'nilai_dipakai' => 100]);
+    }
+
+    public function test_perbarui_dan_batalkan_remedial_memakai_riwayat_dan_menolak_form_lama(): void
+    {
+        $d = $this->fondasi();
+        $komponen = $this->terapkanNilaiFondasi($d);
+        $guru = $this->akunGuru($d['guru'], 'guru_mapel');
+        $this->actingAs($guru);
+        $siswa = $d['anggota'][1];
+        $url = route('input-nilai.remedial-sts.index', [$komponen, 'anggota_id' => $siswa->id]);
+        $simpan = route('input-nilai.remedial-sts.store', [$komponen, $siswa->id]);
+        $mula = $this->get($url)->assertOk()->viewData('sidik');
+        $this->post($simpan, $this->dataRemedial($mula, '92'))->assertSessionHasNoErrors();
+        $this->post($simpan, $this->dataRemedial($mula, '95'))->assertSessionHasErrors('remedial');
+        $this->assertDatabaseCount('riwayat_remedial_sts', 1);
+        $sidik = $this->get($url)->assertOk()->viewData('sidik');
+        $this->post($simpan, $this->dataRemedial($sidik, '81.25'))->assertSessionHasNoErrors();
+        $this->assertSame('81.25', $d['peserta'][1]->fresh()->nilaiSiswa->nilaiAkademik());
+
+        $jadwal = $d['ujian']->jadwalUjianCbt()->firstOrFail();
+        $susulan = route('ujian-terpusat.susulan.buka', [$d['kegiatan'], $jadwal]);
+        $dataSusulan = ['peserta_buka_id' => $d['peserta'][1]->id, 'alasan' => 'Jadwal penilaian alternatif.', 'konfirmasi' => '1'];
+        $this->actingAs($d['admin'])->post($susulan, $dataSusulan)
+            ->assertSessionHasErrors(['susulan' => 'Siswa memiliki remedial STS aktif. Batalkan remedial di Input Nilai terlebih dahulu sebelum membuka susulan CBT.']);
+        $this->actingAs($guru);
+        $sidik = $this->get($url)->assertOk()->viewData('sidik');
+        $this->post($simpan, ['aksi' => 'batalkan', 'sidik' => $sidik, 'alasan' => 'Catatan remedial dibatalkan setelah diperiksa.'])
+            ->assertSessionHasNoErrors()->assertRedirect($url);
+        $this->assertSame('0.00', $d['peserta'][1]->fresh()->nilaiSiswa->nilaiAkademik());
+        $this->assertDatabaseCount('riwayat_remedial_sts', 3);
+        $this->assertDatabaseHas('riwayat_remedial_sts', ['nilai_remedial' => null, 'nilai_remedial_sebelum' => 81.25, 'nilai_dipakai' => 0]);
+        $this->actingAs($d['admin'])->post($susulan, $dataSusulan)->assertSessionHasNoErrors();
+        $this->assertDatabaseCount('riwayat_remedial_sts', 3);
+    }
+
+    public function test_remedial_memeriksa_jadwal_hasil_diterapkan_validasi_nilai_dan_izin_guru(): void
+    {
+        $d = $this->fondasi();
+        $komponen = $this->hubungkanKomponenStsFondasi($d);
+        $anggota = $d['anggota'][1];
+        $url = route('input-nilai.remedial-sts.index', [$komponen, 'anggota_id' => $anggota->id]);
+        $simpan = route('input-nilai.remedial-sts.store', [$komponen, $anggota->id]);
+        $guru = $this->akunGuru($d['guru'], 'guru_mapel');
+        $data = $this->dataRemedial(str_repeat('a', 64), '82');
+        $this->actingAs($guru);
+        Carbon::setTestNow('2026-09-15 07:30:00');
+        $this->get($url)->assertOk()->assertSeeText('Jadwal STS CBT belum berakhir')->assertDontSeeText('Simpan remedial');
+        $this->post($simpan, [...$data, 'tanggal_remedial' => '2026-09-15'])->assertSessionHasErrors('remedial');
+        Carbon::setTestNow('2026-09-26 12:00:00');
+        $d['ujian']->update(['hasil_difinalisasi_pada' => null]);
+        $this->post($simpan, $data)->assertSessionHasErrors(['remedial' => 'Finalisasikan hasil STS CBT terlebih dahulu.']);
+        $d['ujian']->update(['hasil_difinalisasi_pada' => now()]);
+        $this->post($simpan, $data)->assertSessionHasErrors('remedial');
+        $this->get($url)->assertOk()->assertSeeText('Nilai STS belum tersedia.')->assertDontSeeText('Simpan remedial');
+
+        app(TerapkanNilaiCbtService::class)->terapkan($d['ujian'], $d['admin']->id);
+        $sidik = $this->get($url)->assertOk()->viewData('sidik');
+        $valid = $this->dataRemedial($sidik, '82');
+        $this->post($simpan, [...$valid, 'nilai_remedial' => '101'])->assertSessionHasErrors('nilai_remedial');
+        $this->post($simpan, [...$valid, 'tanggal_remedial' => '2026-09-14'])->assertSessionHasErrors('tanggal_remedial');
+        $this->post($simpan, [...$valid, 'alasan' => ''])->assertSessionHasErrors('alasan');
+        $guru->update(['username' => 'guru-pemilik-sts']);
+        $asing = $this->akunGuru(Pegawai::create(['nama_lengkap' => 'Guru lain', 'aktif' => true]), 'guru_mapel');
+        $this->actingAs($asing)->get($url)->assertNotFound();
+        $this->post($simpan, $valid)->assertNotFound();
+        $this->assertDatabaseCount('riwayat_remedial_sts', 0);
+    }
+
+    private function dataRemedial(string $sidik, string $nilai): array
+    {
+        return ['sidik' => $sidik, 'aksi' => 'simpan', 'nilai_remedial' => $nilai,
+            'tanggal_remedial' => '2026-09-22', 'alasan' => 'Siswa mengikuti remedial tertulis di kelas.'];
+    }
+
+    public function test_remedial_menerima_cbt_yang_diubah_metadata_saja_dan_tetap_cocok_dengan_skor(): void
+    {
+        $d = $this->fondasi();
+        $komponen = $this->terapkanNilaiFondasi($d);
+        $anggota = $d['anggota'][1];
+        Carbon::setTestNow('2026-09-27 08:00:00');
+        $peserta = $d['peserta'][1]->fresh();
+        $nilai = $peserta->nilaiSiswa;
+        $nilai->update(['catatan' => 'Catatan diperiksa setelah penerapan.']);
+        $this->assertTrue($nilai->updated_at->gt($peserta->nilai_diterapkan_pada));
+        $jawaban = $peserta->jawabanPesertaUjianCbt()->get()->toArray();
+
+        $this->actingAs($this->akunGuru($d['guru'], 'guru_mapel'));
+        $url = route('input-nilai.remedial-sts.index', [$komponen, 'anggota_id' => $anggota->id]);
+        $single = $this->get($url)->assertOk()->assertSeeText('Catat remedial: Bima Contoh')->assertSeeText('0,00');
+        $batch = $this->get(route('input-nilai.remedial-sts.index', [$komponen, 'mode' => 'kolektif']))
+            ->assertOk()->assertSee('id="nilai-remedial-'.$anggota->id.'"', false);
+        $row = $batch->viewData('baris')->firstWhere('anggota.id', $anggota->id);
+        $this->assertSame('cbt', $row['sumber']);
+        $this->assertSame($single->viewData('sidik'), $row['sidik']);
+
+        $this->post(route('input-nilai.remedial-sts.store', [$komponen, $anggota->id]), $this->dataRemedial($row['sidik'], '84'))
+            ->assertSessionHasNoErrors();
+        $this->assertSame('0.00', $nilai->fresh()->nilai);
+        $this->assertSame('84.00', $nilai->fresh()->nilaiAkademik());
+        $this->assertSame($jawaban, $peserta->jawabanPesertaUjianCbt()->get()->toArray());
+    }
+
+    public function test_remedial_menampilkan_nilai_yang_tidak_cocok_dengan_cbt_tanpa_membuka_penyimpanan(): void
+    {
+        $d = $this->fondasi();
+        $komponen = $this->terapkanNilaiFondasi($d);
+        $anggota = $d['anggota'][1];
+        $this->actingAs($this->akunGuru($d['guru'], 'guru_mapel'));
+        $url = route('input-nilai.remedial-sts.index', [$komponen, 'anggota_id' => $anggota->id]);
+        $sidik = $this->get($url)->assertOk()->viewData('sidik');
+        Carbon::setTestNow('2026-09-27 08:00:00');
+        $nilai = $d['peserta'][1]->fresh()->nilaiSiswa;
+        $nilai->update(['nilai' => 51.13]);
+
+        $alasan = 'Nilai awal berbeda dari hasil CBT. Perlu verifikasi.';
+        $this->get($url)->assertOk()->assertSeeText('51,13')->assertSeeText($alasan)->assertDontSeeText('Simpan remedial');
+        $batch = $this->get(route('input-nilai.remedial-sts.index', [$komponen, 'mode' => 'kolektif']))
+            ->assertOk()->assertSeeText('51,13')->assertSeeText($alasan)->assertDontSee('id="nilai-remedial-'.$anggota->id.'"', false);
+        $this->captureInputNilaiCbt('remedial-verifikasi-kolektif', $batch->getContent());
+        $this->post(route('input-nilai.remedial-sts.store', [$komponen, $anggota->id]), $this->dataRemedial($sidik, '88'))
+            ->assertSessionHasErrors(['remedial' => $alasan]);
+        $this->assertSame('51.13', $nilai->fresh()->nilaiAkademik());
+        $this->assertDatabaseCount('riwayat_remedial_sts', 0);
+    }
+
+    public function test_remedial_kolektif_bisa_mencatat_cbt_dan_nilai_pengganti_manual_yang_sah_bersamaan(): void
+    {
+        $d = $this->fondasi();
+        $this->tidakMengikuti($d);
+        $komponen = $this->hubungkanKomponenStsFondasi($d);
+        $this->assertSame(1, app(TerapkanNilaiCbtService::class)->terapkan($d['ujian'], $d['admin']->id)['ringkasan']['diterapkan']);
+        $this->actingAs($this->akunGuru($d['guru'], 'guru_mapel'));
+        [$a, $b] = $d['anggota'];
+        $masukan = ['komponen_nilai_id' => $komponen->id, 'nilai' => [$b->siswa_id => '51,13'], 'catatan' => [$b->siswa_id => 'STS tertulis pengganti.']];
+        $this->post(route('input-nilai.store'), $masukan)->assertSessionHasNoErrors();
+        $pesertaAsli = $d['peserta'][1]->fresh()->toArray();
+        $nilaiAsli = $komponen->nilaiSiswa()->where('siswa_id', $b->siswa_id)->firstOrFail();
+
+        $url = route('input-nilai.remedial-sts.index', [$komponen, 'anggota_id' => $b->id]);
+        $this->get($url)->assertOk()->assertSeeText('Catat remedial: Bima Contoh')->assertSeeText('51,13')->assertSeeText('Nilai pengganti manual');
+        $batchUrl = route('input-nilai.remedial-sts.index', [$komponen, 'mode' => 'kolektif']);
+        $batch = $this->get($batchUrl)->assertOk()->assertSeeText('Nilai pengganti manual');
+        $this->captureInputNilaiCbt('remedial-sumber-kolektif', $batch->getContent());
+        $this->from($batchUrl)->post(route('input-nilai.remedial-sts.kolektif', $komponen), $this->dataRemedialKolektif($batch->viewData('baris'), [$a->id => '90', $b->id => '88,25']))
+            ->assertSessionHasNoErrors()->assertRedirect($batchUrl);
+
+        $nilaiBaru = $nilaiAsli->fresh();
+        $this->assertSame('51.13', $nilaiBaru->nilai);
+        $this->assertSame('88.25', $nilaiBaru->nilaiAkademik());
+        $this->assertTrue($nilaiAsli->updated_at->equalTo($nilaiBaru->updated_at));
+        $this->assertSame($pesertaAsli, $d['peserta'][1]->fresh()->toArray());
+        $this->assertDatabaseHas('riwayat_remedial_sts', [
+            'siswa_id' => $b->siswa_id, 'peserta_ujian_cbt_id' => $d['peserta'][1]->id,
+            'nilai_awal' => 51.13, 'sumber_nilai_awal' => 'pengganti_manual', 'nilai_remedial' => 88.25,
+        ]);
+        $laporan = app(RaporStsService::class)->bangun($d['kegiatan'], $d['kelas']);
+        $this->assertSame([100.0, 88.25], $laporan['baris']->pluck('rata')->all());
+
+        $this->post(route('input-nilai.store'), [...$masukan, 'nilai' => [$b->siswa_id => '70']])
+            ->assertSessionHasErrors(['nilai.'.$b->siswa_id => 'Batalkan remedial STS aktif sebelum mengubah nilai awal.']);
+        $sidik = $this->get($url)->assertOk()->assertSeeText('Riwayat remedial')->viewData('sidik');
+        $this->post(route('input-nilai.remedial-sts.store', [$komponen, $b->id]), [
+            'sidik' => $sidik, 'aksi' => 'batalkan', 'alasan' => 'Pencatatan remedial dibatalkan.',
+        ])->assertSessionHasNoErrors();
+        $this->assertSame('51.13', $nilaiAsli->fresh()->nilaiAkademik());
+        $this->assertDatabaseCount('riwayat_nilai_pengganti_cbt', 1);
+    }
+
+    public function test_remedial_kolektif_menampilkan_nilai_lama_meski_tidak_ada_baris_yang_bisa_disimpan(): void
+    {
+        $d = $this->fondasi();
+        $this->tidakMengikuti($d);
+        $komponen = $this->hubungkanKomponenStsFondasi($d);
+        $b = $d['anggota'][1];
+        NilaiSiswa::create(['komponen_nilai_id' => $komponen->id, 'siswa_id' => $b->siswa_id, 'nilai' => 72]);
+        $this->actingAs($this->akunGuru($d['guru'], 'guru_mapel'));
+
+        $batchUrl = route('input-nilai.remedial-sts.index', [$komponen, 'mode' => 'kolektif']);
+        $this->get($batchUrl)->assertOk()->assertSeeText('72,00')->assertSeeText('Nilai pengganti manual')
+            ->assertSeeText('Nilai pengganti atau status ujian perlu diverifikasi.')->assertDontSeeText('Simpan kolektif');
+        $this->post(route('input-nilai.remedial-sts.store', [$komponen, $b->id]), $this->dataRemedial(str_repeat('a', 64), '85'))
+            ->assertSessionHasErrors(['remedial' => 'Nilai pengganti atau status ujian perlu diverifikasi.']);
+
+        $d['ujian']->update(['hasil_difinalisasi_pada' => null]);
+        $this->get($batchUrl)->assertOk()->assertSeeText('72,00')->assertSeeText('Finalisasikan hasil STS CBT terlebih dahulu.')
+            ->assertDontSeeText('Simpan kolektif');
+        $this->assertDatabaseCount('riwayat_remedial_sts', 0);
+    }
+
+    public function test_remedial_kolektif_mencatat_dua_siswa_memakai_nilai_tertinggi_dan_satu_alasan(): void
+    {
+        $d = $this->fondasi();
+        $komponen = $this->terapkanNilaiFondasi($d);
+        $guru = $this->akunGuru($d['guru'], 'guru_mapel');
+        $this->actingAs($guru);
+        $publikasi = PublikasiNilaiSiswa::create(['guru_mata_pelajaran_id' => $komponen->guru_mata_pelajaran_id,
+            'semester' => 'ganjil', 'dipublikasikan' => true, 'dipublikasikan_pada' => now()]);
+        $url = route('input-nilai.remedial-sts.index', [$komponen, 'mode' => 'kolektif']);
+        $formulir = $this->get($url)->assertOk()->assertSeeText('Catat kolektif')->assertSeeText('Simpan kolektif');
+        $this->captureInputNilaiCbt('remedial-kolektif', $formulir->getContent());
+        [$a, $b] = $d['anggota']->pluck('id')->all();
+        $data = $this->dataRemedialKolektif($formulir->viewData('baris'), [$a => '0', $b => '86,50']);
+
+        $this->from($url)->post(route('input-nilai.remedial-sts.kolektif', $komponen), $data)
+            ->assertRedirect($url)->assertSessionHasNoErrors();
+        $simpan = $this->get($url)->assertOk()->assertSeeText('Remedial dicatat untuk 2 siswa. 1 nilai STS berubah.');
+        $this->captureInputNilaiCbt('remedial-kolektif-tersimpan', $simpan->getContent());
+        $this->assertFalse($publikasi->fresh()->dipublikasikan);
+        $this->assertSame('100.00', $d['peserta'][0]->fresh()->nilaiSiswa->nilai);
+        $this->assertSame('100.00', $d['peserta'][0]->fresh()->nilaiSiswa->nilaiAkademik());
+        $this->assertSame('0.00', $d['peserta'][1]->fresh()->nilaiSiswa->nilai);
+        $this->assertSame('86.50', $d['peserta'][1]->fresh()->nilaiSiswa->nilaiAkademik());
+
+        $riwayat = RiwayatRemedialSts::query()->orderBy('siswa_id')->get();
+        $this->assertSame(['0.00', '86.50'], $riwayat->pluck('nilai_remedial')->all());
+        $this->assertSame([$data['alasan'], $data['alasan']], $riwayat->pluck('alasan')->all());
+        $this->assertTrue($riwayat->every(fn ($item) => $item->tanggal_remedial->toDateString() === $data['tanggal_remedial']
+            && (int) $item->dicatat_oleh_pengguna_id === $guru->id));
+    }
+
+    public function test_baris_kosong_di_remedial_kolektif_tidak_menghapus_catatan_lama(): void
+    {
+        $d = $this->fondasi();
+        $komponen = $this->terapkanNilaiFondasi($d);
+        $this->actingAs($this->akunGuru($d['guru'], 'guru_mapel'));
+        [$a, $b] = $d['anggota']->pluck('id')->all();
+        $url = route('input-nilai.remedial-sts.index', [$komponen, 'mode' => 'kolektif']);
+        $simpan = route('input-nilai.remedial-sts.kolektif', $komponen);
+        $baris = $this->get($url)->assertOk()->viewData('baris');
+        $this->post($simpan, $this->dataRemedialKolektif($baris, [$a => null, $b => '90']))->assertSessionHasNoErrors();
+        $baris = $this->get($url)->assertOk()->viewData('baris');
+        $this->post($simpan, $this->dataRemedialKolektif($baris, [$a => '77', $b => '']))->assertSessionHasNoErrors();
+        $baris = $this->get($url)->assertOk()->viewData('baris');
+        $this->post($simpan, $this->dataRemedialKolektif($baris, [$a => '', $b => null]))->assertSessionHasErrors('remedial');
+
+        $this->assertSame('90.00', $d['peserta'][1]->fresh()->nilaiSiswa->nilai_remedial_sts);
+        $this->assertSame('77.00', $d['peserta'][0]->fresh()->nilaiSiswa->nilai_remedial_sts);
+        $this->assertDatabaseCount('riwayat_remedial_sts', 2);
+    }
+
+    public function test_remedial_kolektif_menolak_seluruh_batch_ketika_nilai_salah_satu_siswa_berubah(): void
+    {
+        $d = $this->fondasi();
+        $komponen = $this->terapkanNilaiFondasi($d);
+        $this->actingAs($this->akunGuru($d['guru'], 'guru_mapel'));
+        [$a, $b] = $d['anggota']->pluck('id')->all();
+        $url = route('input-nilai.remedial-sts.index', [$komponen, 'mode' => 'kolektif']);
+        $simpan = route('input-nilai.remedial-sts.kolektif', $komponen);
+        $baris = $this->get($url)->assertOk()->viewData('baris');
+        $data = $this->dataRemedialKolektif($baris, [$a => '78', $b => '82']);
+        $this->post(route('input-nilai.remedial-sts.store', [$komponen, $b]), $this->dataRemedial($data['siswa'][$b]['sidik'], '93'))
+            ->assertSessionHasNoErrors();
+        $gagal = $this->from($url)->post($simpan, $data)->assertRedirect($url)
+            ->assertSessionHasErrors(["siswa.{$b}.nilai_remedial" => 'Nilai atau remedial sudah berubah. Muat ulang halaman sebelum menyimpan.'])
+            ->assertSessionHasInput("siswa.{$a}.nilai_remedial", '78');
+        $cookie = config('session.cookie');
+        $this->withCookie($cookie, $gagal->getCookie($cookie)->getValue())->get($url)->assertOk()->assertSeeText('Nilai atau remedial sudah berubah.')
+            ->assertSee('value="78"', false)->assertSeeText('Muat ulang tabel');
+        $this->assertNull($d['peserta'][0]->fresh()->nilaiSiswa->nilai_remedial_sts);
+        $this->assertSame('93.00', $d['peserta'][1]->fresh()->nilaiSiswa->nilai_remedial_sts);
+        $this->assertDatabaseCount('riwayat_remedial_sts', 1);
+    }
+
+    public function test_remedial_kolektif_memeriksa_siswa_tidak_siap_nilai_dan_izin_sebelum_menyimpan(): void
+    {
+        $d = $this->fondasi();
+        $komponen = $this->terapkanNilaiFondasi($d);
+        $guru = $this->akunGuru($d['guru'], 'guru_mapel');
+        $this->actingAs($guru);
+        [$a, $b] = $d['anggota']->pluck('id')->all();
+        $url = route('input-nilai.remedial-sts.index', [$komponen, 'mode' => 'kolektif']);
+        $simpan = route('input-nilai.remedial-sts.kolektif', $komponen);
+        $baris = $this->get($url)->assertOk()->viewData('baris');
+        $this->post($simpan, $this->dataRemedialKolektif($baris, [$a => '80', $b => '101']))->assertSessionHasErrors("siswa.{$b}.nilai_remedial");
+        $this->post($simpan, $this->dataRemedialKolektif($baris, [$a => '80', $b => '91'], '2026-09-14'))
+            ->assertSessionHasErrors(["siswa.{$a}.nilai_remedial", "siswa.{$b}.nilai_remedial"]);
+        $data = $this->dataRemedialKolektif($baris, [$a => '80', $b => '91']);
+        $d['peserta'][1]->update(['status_susulan' => 'menunggu_jadwal']);
+        $this->post($simpan, $data)->assertSessionHasErrors("siswa.{$b}.nilai_remedial");
+        $this->get($url)->assertOk()->assertSeeText('Menunggu penyelesaian susulan CBT.')->assertDontSee('id="nilai-remedial-'.$b.'"', false);
+        $this->post($simpan, [...$data, 'siswa' => [$a => $data['siswa'][$a], 9999 => $data['siswa'][$b]]])->assertNotFound();
+
+        $guru->update(['username' => 'guru-pemilik-sts']);
+        $asing = $this->akunGuru(Pegawai::create(['nama_lengkap' => 'Guru lain', 'aktif' => true]), 'guru_mapel');
+        $this->actingAs($asing)->get($url)->assertNotFound();
+        $this->post($simpan, $data)->assertNotFound();
+        $this->assertDatabaseCount('riwayat_remedial_sts', 0);
+    }
+
+    private function dataRemedialKolektif($baris, array $nilai, string $tanggal = '2026-09-22'): array
+    {
+        $baris = $baris->keyBy('anggota.id');
+        $siswa = [];
+        foreach ($nilai as $id => $masukan) {
+            $siswa[$id] = ['nilai_remedial' => $masukan, 'sidik' => $baris[$id]['sidik']];
+        }
+
+        return ['siswa' => $siswa, 'tanggal_remedial' => $tanggal, 'alasan' => 'Siswa mengikuti remedial tertulis pada sesi yang sama.'];
     }
 
     public function test_nilai_input_manual_siswa_tidak_ikut_cbt_muncul_di_rapor_cetak_dan_leger(): void

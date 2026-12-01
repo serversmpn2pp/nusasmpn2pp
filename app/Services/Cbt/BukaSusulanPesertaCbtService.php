@@ -49,6 +49,9 @@ class BukaSusulanPesertaCbtService
                 || (int) $nilai->siswa_id !== (int) $peserta->anggotaKelas?->siswa_id) {
                 throw ValidationException::withMessages(['susulan' => 'Tujuan nilai siswa tidak cocok dengan peserta ujian. Hubungi pengelola nilai.']);
             }
+            if ($nilai->nilai_remedial_sts !== null) {
+                throw ValidationException::withMessages(['susulan' => 'Siswa memiliki remedial STS aktif. Batalkan remedial di Input Nilai terlebih dahulu sebelum membuka susulan CBT.']);
+            }
 
             $soal = $ujian->soalUjianCbt()->get()->sortBy(fn ($item) => sprintf('%05d|%08d', $item->nomor_urut ?? 9999, $item->id))
                 ->values()->take($ujian->jumlah_soal);

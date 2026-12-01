@@ -9,6 +9,8 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class KomponenNilai extends Model
 {
+    public const CBT_BELUM_TERTAUT = 'Komponen CBT belum tertaut ke paket ujian.';
+
     protected $table = 'komponen_nilai';
 
     protected $fillable = [
@@ -26,6 +28,7 @@ class KomponenNilai extends Model
         'tanggal_penilaian' => 'date',
         'urutan' => 'integer',
         'aktif' => 'boolean',
+        'dikelola_cbt_terpusat' => 'boolean',
         'sts_manual_difinalisasi_pada' => 'datetime',
     ];
 

@@ -302,7 +302,8 @@ class RaporStsService
             || (int) $guru->mata_pelajaran_id !== (int) $ujian->mata_pelajaran_id) {
             return ['nilai' => null, 'status' => 'Komponen nilai STS tujuan perlu diperiksa'];
         }
-        $nilai = $komponen->nilaiSiswa->firstWhere('siswa_id', $anggota->siswa_id)?->nilai;
+        $grade = $komponen->nilaiSiswa->firstWhere('siswa_id', $anggota->siswa_id);
+        $nilai = $grade?->nilaiAkademik();
         if ($nilai === null) {
             return ['nilai' => null, 'status' => 'Nilai STS pada Input Nilai belum tersedia'];
         }
@@ -310,7 +311,7 @@ class RaporStsService
             return ['nilai' => null, 'status' => 'Nilai STS pada Input Nilai perlu diperiksa'];
         }
 
-        return ['nilai' => round((float) $nilai, 2), 'status' => 'Final'];
+        return ['nilai' => round((float) $nilai, 2), 'status' => $nilai !== $grade->nilai ? 'Final - Remedial STS' : 'Final'];
     }
 
     private function keterangan(?float $nilai): string

@@ -104,6 +104,12 @@ class KomponenNilaiService
 
         DB::transaction(function () use ($komponen, $data) {
             $this->kunciPenugasan([$komponen->guru_mata_pelajaran_id, $data['guru_mata_pelajaran_id']]);
+            if (((int) $komponen->guru_mata_pelajaran_id !== (int) $data['guru_mata_pelajaran_id']
+                || $komponen->semester !== $data['semester'] || $komponen->jenis_komponen !== $data['jenis_komponen'])
+                && KomponenNilai::query()->lockForUpdate()->findOrFail($komponen->id)
+                    ->nilaiSiswa()->whereNotNull('nilai_remedial_sts')->exists()) {
+                throw ValidationException::withMessages(['jenis_komponen' => 'Penugasan, semester, dan jenis tidak dapat diubah selama komponen memiliki remedial STS aktif.']);
+            }
             $this->pastikanNamaUnik($data, $komponen);
             $this->pastikanStsDanSasTunggal($data, $komponen);
 

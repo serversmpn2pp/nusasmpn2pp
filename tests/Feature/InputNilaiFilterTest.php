@@ -379,6 +379,39 @@ class InputNilaiFilterTest extends TestCase
             ->assertUnprocessable()->assertJsonValidationErrors('sel.0');
     }
 
+    public function test_komponen_cbt_tanpa_tautan_terkunci_di_kedua_mode_input_nilai(): void
+    {
+        $d = $this->data();
+        $sas = $d['mapelA']->komponenNilai()->create([
+            'nama' => 'SAS lama', 'jenis_komponen' => 'sas_saj', 'semester' => 'ganjil', 'aktif' => true,
+            'keterangan' => 'Catatan guru sudah diubah.',
+        ]);
+        $sas->forceFill(['dikelola_cbt_terpusat' => true])->save();
+        $nilai = $sas->nilaiSiswa()->create(['siswa_id' => $d['siswa']->id, 'nilai' => 81]);
+        $this->actingAs($d['guru']);
+
+        $kunci = KomponenNilai::CBT_BELUM_TERTAUT;
+        $this->get(route('input-nilai.index', ['komponen_nilai_id' => $sas->id]))->assertOk()
+            ->assertSeeText($kunci)->assertSeeText('81,00')->assertDontSeeText('Simpan sebagai draf');
+        $this->post(route('input-nilai.store'), ['komponen_nilai_id' => $sas->id, 'nilai' => [$d['siswa']->id => '90']])
+            ->assertSessionHasErrors(['nilai.'.$d['siswa']->id => $kunci]);
+
+        $parameter = ['tahun_pelajaran_id' => $d['tahun']->id, 'kelas_id' => $d['kelasA']->id,
+            'guru_mata_pelajaran_id' => $d['mapelA']->id, 'semester' => 'ganjil'];
+        $this->get(route('input-nilai.kolektif', [...$parameter, 'komponen' => [$sas->id]]))->assertOk()
+            ->assertSeeText($kunci)->assertViewHas('komponenDipilih', fn ($items) => $items->isEmpty());
+        $this->simpanKolektif($d, [$this->sel($sas, $d['siswa'], null, '81.00')])
+            ->assertUnprocessable()->assertJsonValidationErrors('sel.0');
+        $this->assertSame('81.00', $nilai->fresh()->nilai);
+
+        $manual = $d['formatifB']->guruMataPelajaran->komponenNilai()->create([
+            'nama' => 'SAS Praktik', 'jenis_komponen' => 'sas_saj', 'semester' => 'ganjil', 'aktif' => true,
+        ]);
+        $this->post(route('input-nilai.store'), ['komponen_nilai_id' => $manual->id, 'nilai' => [$d['siswaB']->id => '93']])
+            ->assertSessionHasNoErrors();
+        $this->assertSame('93.00', $manual->nilaiSiswa()->firstOrFail()->nilai);
+    }
+
     public function test_export_excel_mencakup_semua_komponen_aktif_dan_mengikuti_bobot_rapor(): void
     {
         $d = $this->data();

@@ -320,7 +320,22 @@
                     </div>
                 </dl>
 
-                @if ($stsManual)
+                @if ($remedialSts !== null)
+                    <div class="sts-manual" data-remedial-sts>
+                        <div>
+                            <div class="sts-manual-head">
+                                <strong>Remedial STS</strong>
+                                <span class="badge badge-muted">STS terpusat</span>
+                            </div>
+                            <p>{{ $remedialSts['alasan'] ?? 'Nilai STS memakai yang tertinggi antara nilai awal dan remedial. Nilai awal tetap tersimpan.' }}</p>
+                        </div>
+                        @if (isset($remedialSts['tautan']))
+                            <a href="{{ route('input-nilai.remedial-sts.index', $komponenDipilih) }}" class="button button-muted">
+                                <i data-lucide="clipboard-pen-line" aria-hidden="true"></i> {{ $remedialSts['alasan'] === null ? 'Catat Remedial STS' : 'Lihat Remedial STS' }}
+                            </a>
+                        @endif
+                    </div>
+                @elseif ($stsManual)
                     <div class="sts-manual" data-sts-manual>
                         <div>
                             <div class="sts-manual-head">
@@ -462,6 +477,7 @@
                                             $siswaId = $anggota->siswa_id;
                                             $alasanKunci = $alasanKunciCbt->get($siswaId);
                                             $nilaiLama = $nilaiTersimpan->get($siswaId);
+                                            $nilaiDipakai = $nilaiLama?->nilaiAkademik();
                                         @endphp
                                         <tr>
                                             <td data-label="No. absen">
@@ -477,7 +493,10 @@
                                             </td>
                                             <td data-label="{{ $penilaianPredikat ? 'Predikat' : 'Nilai' }}">
                                                 @if ($alasanKunci !== null)
-                                                    <strong>{{ $penilaianPredikat ? ($nilaiLama?->predikat ?? '-') : ($nilaiLama?->nilai === null ? '-' : number_format((float) $nilaiLama->nilai, 2, ',', '')) }}</strong>
+                                                    <strong>{{ $penilaianPredikat ? ($nilaiLama?->predikat ?? '-') : ($nilaiDipakai === null ? '-' : number_format((float) $nilaiDipakai, 2, ',', '')) }}</strong>
+                                                    @if ($nilaiLama?->nilai_remedial_sts !== null)
+                                                        <p class="person-meta">Nilai awal {{ number_format((float) $nilaiLama->nilai, 2, ',', '') }} &middot; Remedial {{ number_format((float) $nilaiLama->nilai_remedial_sts, 2, ',', '') }}</p>
+                                                    @endif
                                                 @elseif ($penilaianPredikat)
                                                     <select
                                                         id="predikat_{{ $siswaId }}"

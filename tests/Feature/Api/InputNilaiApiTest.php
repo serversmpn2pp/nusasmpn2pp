@@ -134,6 +134,22 @@ class InputNilaiApiTest extends TestCase
         $this->assertFalse($publikasi->fresh()->dipublikasikan);
     }
 
+    public function test_sas_cbt_tanpa_tautan_tidak_dapat_diisi_dari_mobile(): void
+    {
+        $admin = Pengguna::where('username', 'administrator')->firstOrFail();
+        $data = $this->dataAkademik();
+        $data['komponen']->forceFill(['jenis_komponen' => 'sas_saj', 'dikelola_cbt_terpusat' => true])->save();
+        $this->withToken($this->token($admin));
+        $this->getJson(route('api.v1.input-nilai.index', [
+            'guru_mata_pelajaran_id' => $data['penugasan']->id, 'komponen_nilai_id' => $data['komponen']->id, 'semester' => 'ganjil',
+        ]))->assertOk()->assertJsonPath('data.nilai_cbt.alasan_terkunci', KomponenNilai::CBT_BELUM_TERTAUT)
+            ->assertJsonPath('data.hak_akses.dapat_input', false)->assertJsonPath('data.siswa.0.dapat_input_nilai', false);
+        $this->postJson(route('api.v1.input-nilai.store'), [
+            'komponen_nilai_id' => $data['komponen']->id, 'nilai' => [$data['siswa_1']->id => '89'],
+        ])->assertUnprocessable()->assertJsonValidationErrors('nilai.'.$data['siswa_1']->id);
+        $this->assertDatabaseCount('nilai_siswa', 0);
+    }
+
     public function test_publikasi_memerlukan_satu_nilai_anggota_aktif_pada_semester_yang_sama(): void
     {
         $data = $this->dataAkademik();

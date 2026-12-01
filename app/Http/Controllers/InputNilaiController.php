@@ -11,6 +11,7 @@ use App\Models\TahunPelajaran;
 use App\Services\Nilai\InputNilaiService;
 use App\Services\Nilai\NilaiPenggantiCbtService;
 use App\Services\Nilai\PublikasiNilaiService;
+use App\Services\Nilai\RemedialStsService;
 use App\Services\Nilai\StsManualService;
 use App\Support\FilterInputNilai;
 use Illuminate\Http\Request;
@@ -20,7 +21,7 @@ class InputNilaiController extends Controller
 {
     public function __construct(private InputNilaiService $inputNilai) {}
 
-    public function index(Request $request, PublikasiNilaiService $layananPublikasi, NilaiPenggantiCbtService $pengganti)
+    public function index(Request $request, PublikasiNilaiService $layananPublikasi, NilaiPenggantiCbtService $pengganti, RemedialStsService $remedial)
     {
         $request->validate(['komponen_nilai_id' => ['nullable', 'integer', 'min:1']]);
         $komponenNilaiId = old('komponen_nilai_id', $request->input('komponen_nilai_id'));
@@ -98,12 +99,13 @@ class InputNilaiController extends Controller
             ? null
             : $nilaiTersimpan
                 ->filter(fn (NilaiSiswa $nilaiSiswa) => $nilaiSiswa->nilai !== null)
-                ->avg('nilai');
+                ->avg(fn (NilaiSiswa $nilaiSiswa) => (float) $nilaiSiswa->nilaiAkademik());
         if ($komponenDipilih?->jenis_komponen === 'sts' && ! $penilaianPredikat) {
             $stsManual = app(StsManualService::class)->respons(app(StsManualService::class)->konteks($komponenDipilih, $anggotaKelas, $nilaiTersimpan));
         }
 
         $konteksCbt = $komponenDipilih ? $pengganti->konteks($komponenDipilih, $anggotaKelas) : null;
+        $remedialSts = $konteksCbt !== null ? $remedial->konteks($komponenDipilih) : null;
         $alasanKunciCbt = $konteksCbt === null ? collect() : $anggotaKelas->mapWithKeys(fn (AnggotaKelas $anggota) => [
             $anggota->siswa_id => $pengganti->alasanTerkunci($konteksCbt, $anggota->siswa_id, $nilaiTersimpan->get($anggota->siswa_id)),
         ]);
@@ -128,6 +130,7 @@ class InputNilaiController extends Controller
             'stsManual',
             'konteksCbt',
             'alasanKunciCbt',
+            'remedialSts',
         ));
     }
 

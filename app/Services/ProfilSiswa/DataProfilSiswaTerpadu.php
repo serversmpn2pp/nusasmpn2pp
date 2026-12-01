@@ -211,7 +211,7 @@ class DataProfilSiswaTerpadu
                     ->when($c['kelas_mapel'], fn (Builder $a) => $a->orWhere(fn (Builder $m) => $m
                         ->whereIn('kelas_id', $c['kelas_mapel'])->where('pegawai_id', $c['pegawai_mapel'])))))
             ->with(['guruMataPelajaran.mataPelajaran:id,nama', 'guruMataPelajaran.kelas:id,nama,tingkat',
-                'nilaiSiswa' => fn ($q) => $q->where('siswa_id', $siswa->id)->select('id', 'komponen_nilai_id', 'nilai', 'predikat', 'catatan')]);
+                'nilaiSiswa' => fn ($q) => $q->where('siswa_id', $siswa->id)->select('id', 'komponen_nilai_id', 'nilai', 'nilai_remedial_sts', 'predikat', 'catatan')]);
     }
 
     private function tanpaNilai(Builder $query, Siswa $siswa): Builder
@@ -234,7 +234,7 @@ class DataProfilSiswaTerpadu
             ->pluck('dipublikasikan_pada', 'guru_mata_pelajaran_id');
         $baris->through(function (KomponenNilai $komponen) use ($publikasi) {
             $nilai = $komponen->nilaiSiswa->first();
-            $angka = $nilai?->nilai !== null ? $this->angka($nilai->nilai) : $nilai?->predikat;
+            $angka = $nilai?->nilai !== null ? $this->angka($nilai->nilaiAkademik()) : $nilai?->predikat;
 
             return [
                 [$komponen->guruMataPelajaran?->mataPelajaran?->nama, $komponen->guruMataPelajaran?->kelas?->nama],

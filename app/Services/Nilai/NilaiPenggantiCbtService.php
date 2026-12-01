@@ -23,13 +23,13 @@ class NilaiPenggantiCbtService
     public function konteks(KomponenNilai $komponen, Collection $anggotaKelas, bool $kunci = false): ?array
     {
         $tautan = $komponen->kelasUjianCbt()->with('ujianCbt')->orderBy('id')->get();
+        $terkunci = fn (string $alasan) => ['alasan' => $alasan, 'per_siswa' => collect()];
         if (! $tautan->contains(fn ($item) => $item->ujianCbt?->alur === 'terpusat')) {
-            return null;
+            return $komponen->dikelola_cbt_terpusat ? $terkunci(KomponenNilai::CBT_BELUM_TERTAUT) : null;
         }
 
         $komponen->loadMissing('guruMataPelajaran.mataPelajaran');
         $guru = $komponen->guruMataPelajaran;
-        $terkunci = fn (string $alasan) => ['alasan' => $alasan, 'per_siswa' => collect()];
         if (! $guru || $guru->mataPelajaran?->menggunakanPredikat()) {
             return $terkunci('Komponen ini tidak mendukung nilai pengganti CBT.');
         }
@@ -87,6 +87,9 @@ class NilaiPenggantiCbtService
     {
         if (str_starts_with((string) $nilai?->catatan, 'Diterapkan dari CBT ')) {
             return 'Nilai hasil CBT tidak dapat ditimpa.';
+        }
+        if ($nilai?->nilai_remedial_sts !== null) {
+            return 'Batalkan remedial STS aktif sebelum mengubah nilai awal.';
         }
 
         return $konteks['per_siswa']->has($siswaId)

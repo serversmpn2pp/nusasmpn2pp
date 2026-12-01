@@ -23,6 +23,7 @@ class InputNilaiKolektifService
     {
         return match (true) {
             $komponen->kelas_ujian_cbt_exists => 'Dikelola melalui CBT',
+            $komponen->dikelola_cbt_terpusat => KomponenNilai::CBT_BELUM_TERTAUT,
             $komponen->sts_manual_difinalisasi_pada !== null => 'STS sudah final',
             default => null,
         };
@@ -82,7 +83,7 @@ class InputNilaiKolektifService
                 $sudahDilihat[$komponenId][$siswaId] = true;
 
                 if ($alasan = $this->alasanTerkunci($komponen->get($komponenId))) {
-                    throw ValidationException::withMessages([$lokasi => $alasan.'. Nilai tidak diubah.']);
+                    throw ValidationException::withMessages([$lokasi => rtrim($alasan, '.').'. Nilai tidak diubah.']);
                 }
                 $tersimpan = $nilaiLama->get($komponenId)?->get($siswaId);
                 $asal = $tersimpan?->{$kunciNilai};

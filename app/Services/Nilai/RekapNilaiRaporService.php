@@ -207,11 +207,12 @@ class RekapNilaiRaporService
 
         foreach ($komponenNilai as $komponen) {
             foreach ($komponen->nilaiSiswa as $nilaiSiswa) {
-                if ($nilaiSiswa->nilai === null) {
+                $nilai = $nilaiSiswa->nilaiAkademik();
+                if ($nilai === null) {
                     continue;
                 }
 
-                $nilaiPerSiswa[$nilaiSiswa->siswa_id][$komponen->jenis_komponen][] = (float) $nilaiSiswa->nilai;
+                $nilaiPerSiswa[$nilaiSiswa->siswa_id][$komponen->jenis_komponen][] = (float) $nilai;
             }
         }
 

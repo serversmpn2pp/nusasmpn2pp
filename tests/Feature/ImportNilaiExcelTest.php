@@ -139,6 +139,23 @@ class ImportNilaiExcelTest extends TestCase
         $this->assertNilai($d['sumatif'], $d['siswa'][0], 90);
     }
 
+    public function test_komponen_cbt_tanpa_tautan_ditolak_saat_pratinjau_dan_konfirmasi_excel(): void
+    {
+        $d = $this->data();
+        $sas = $this->komponen($d['penugasan'], 'sas_saj', 'SAS lama');
+        $berkas = $this->ekspor($d);
+        $isiSas = fn ($doc) => $this->isi($doc, 'F6', '88');
+        $pratinjauLama = $this->unggah($d, $berkas, $isiSas)->assertRedirect()->headers->get('Location');
+        $this->get($pratinjauLama)->assertOk()->assertSeeText('88,00');
+        $sas->forceFill(['dikelola_cbt_terpusat' => true])->save();
+
+        $this->post($pratinjauLama)->assertSessionHasErrors('sel.0');
+        $pratinjauBaru = $this->unggah($d, $berkas, $isiSas)->assertRedirect()->headers->get('Location');
+        $this->get($pratinjauBaru)->assertOk()->assertSeeText(KomponenNilai::CBT_BELUM_TERTAUT);
+        $this->post($pratinjauBaru)->assertSessionHasErrors('berkas_excel');
+        $this->assertDatabaseMissing('nilai_siswa', ['komponen_nilai_id' => $sas->id]);
+    }
+
     public function test_kolom_berubah_dan_identitas_utama_yang_salah_ditolak(): void
     {
         $d = $this->data();

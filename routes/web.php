@@ -155,6 +155,7 @@ use App\Http\Controllers\RekapBerhalanganIbadahController;
 use App\Http\Controllers\RekapHasilUjianCbtController;
 use App\Http\Controllers\RekapKegiatanIbadahController;
 use App\Http\Controllers\RekapNilaiRaporController;
+use App\Http\Controllers\RemedialStsController;
 use App\Http\Controllers\RekapPeminjamanBarangController;
 use App\Http\Controllers\RekapPoinSiswaController;
 use App\Http\Controllers\ResetSesiUjianController;
@@ -1266,6 +1267,12 @@ Route::middleware(['auth', 'identitas_sesi'])->group(function () {
             Route::post('input-nilai/kolektif', [InputNilaiKolektifController::class, 'store'])->name('input-nilai.kolektif.store');
             Route::patch('input-nilai/{komponenNilai}/sts-manual', [InputNilaiController::class, 'stsManual'])
                 ->where('komponenNilai', '[0-9]{1,18}')->name('input-nilai.sts-manual');
+            Route::get('input-nilai/{komponenNilai}/remedial-sts', [RemedialStsController::class, 'index'])
+                ->where('komponenNilai', '[0-9]{1,18}')->name('input-nilai.remedial-sts.index');
+            Route::post('input-nilai/{komponenNilai}/remedial-sts/kolektif', [RemedialStsController::class, 'storeKolektif'])
+                ->where('komponenNilai', '[0-9]{1,18}')->name('input-nilai.remedial-sts.kolektif');
+            Route::post('input-nilai/{komponenNilai}/remedial-sts/{anggotaId}', [RemedialStsController::class, 'store'])
+                ->where(['komponenNilai' => '[0-9]{1,18}', 'anggotaId' => '[0-9]{1,18}'])->name('input-nilai.remedial-sts.store');
             Route::patch('publikasi-nilai/{guruMataPelajaran}/{semester}/publikasikan', [PublikasiNilaiController::class, 'publikasikan'])
                 ->name('publikasi-nilai.publikasikan');
             Route::patch('publikasi-nilai/{guruMataPelajaran}/{semester}/jadikan-draf', [PublikasiNilaiController::class, 'jadikanDraf'])

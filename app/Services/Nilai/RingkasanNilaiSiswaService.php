@@ -165,6 +165,7 @@ class RingkasanNilaiSiswaService
         $komponen = $guruMataPelajaran?->komponenNilai
             ?->map(function ($item) use ($siswa) {
                 $nilai = $item->nilaiSiswa->firstWhere('siswa_id', $siswa->id);
+                $angka = $nilai?->nilaiAkademik();
 
                 return [
                     'id' => $item->id,
@@ -172,7 +173,7 @@ class RingkasanNilaiSiswaService
                     'jenis' => $item->jenis_komponen,
                     'label_jenis' => $item->labelJenis(),
                     'tanggal' => $item->tanggal_penilaian,
-                    'nilai' => $nilai?->nilai !== null ? (float) $nilai->nilai : null,
+                    'nilai' => $angka !== null ? (float) $angka : null,
                     'predikat' => $nilai?->predikat,
                     'catatan' => $nilai?->catatan,
                 ];

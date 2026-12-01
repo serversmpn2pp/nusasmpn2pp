@@ -19,7 +19,17 @@ class NilaiSiswa extends Model
 
     protected $casts = [
         'nilai' => 'decimal:2',
+        'nilai_remedial_sts' => 'decimal:2',
     ];
+
+    public function nilaiAkademik(): ?string
+    {
+        $nilaiAwal = $this->nilai;
+        $remedial = $this->nilai_remedial_sts;
+
+        return $nilaiAwal !== null && $remedial !== null && (float) $remedial > (float) $nilaiAwal
+            ? $remedial : $nilaiAwal;
+    }
 
     public function komponenNilai(): BelongsTo
     {

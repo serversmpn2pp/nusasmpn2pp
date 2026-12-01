@@ -40,7 +40,7 @@ class StsManualService
                 ->whereHas('kelas', fn ($q) => $q->where('kelas.id', $guru->kelas_id))
                 ->whereHas('kegiatanUjianCbt', fn ($q) => $q->where('tahun_pelajaran_id', $guru->tahun_pelajaran_id)
                     ->where('semester', $komponen->semester)->whereHas('jenisUjianCbt', fn ($q) => $q->where('kode', 'STS')))->exists();
-            $menggunakanCbt = $jadwalCbt || $komponen->kelasUjianCbt()->exists();
+            $menggunakanCbt = $jadwalCbt || $komponen->dikelola_cbt_terpusat || $komponen->kelasUjianCbt()->exists();
             if ($menggunakanCbt) {
                 $hambatan[] = 'Mapel atau komponen ini menggunakan CBT. Finalisasikan melalui hasil ujian CBT.';
             }

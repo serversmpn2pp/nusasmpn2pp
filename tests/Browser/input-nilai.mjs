@@ -42,6 +42,14 @@ try {
             submissions.push({method:request.method(),body:request.postData()});
             name = 'manual-final';
         }
+        if (/^\/input-nilai\/\d+\/remedial-sts(?:\/(?:\d+|kolektif))?$/.test(url.pathname)) {
+            if (request.method() === 'POST') {
+                const location = url.pathname.endsWith('/kolektif') ? '/audit/remedial-kolektif-tersimpan' : '/audit/remedial-tersimpan';
+                return route.fulfill({status:302,headers:{location}});
+            }
+            name = url.searchParams.get('mode') === 'kolektif' ? 'remedial-kolektif'
+                : url.searchParams.has('anggota_id') ? 'remedial-formulir' : 'remedial-daftar';
+        }
         if (name) return route.fulfill({contentType:'text/html',body:await readFile(`storage/framework/testing/input-nilai/${name}.html`,'utf8')});
         const root = resolve('public'), path = resolve(root, '.' + decodeURIComponent(url.pathname));
         if (!path.startsWith(root + sep)) return route.abort();
@@ -315,6 +323,75 @@ try {
     await page.getByRole('button',{name:'Simpan sebagai draf'}).click();
     assert.deepEqual([...new URLSearchParams((await confirmImport).postData()).keys()], ['_token']);
 
+    for (const [width,height] of [[320,740],[390,844],[1366,900]]) {
+        await page.setViewportSize({width,height});
+        await page.goto('http://localhost/audit/remedial-input');
+        await page.getByRole('link',{name:'Catat Remedial STS',exact:true}).click();
+        await page.getByRole('link',{name:'Catat remedial Bima Contoh',exact:true}).click();
+        const grade = page.getByLabel('Nilai remedial',{exact:true});
+        await grade.fill('86,50');
+        await page.getByLabel('Tanggal remedial',{exact:true}).fill('2026-09-22');
+        await page.getByLabel('Alasan / catatan remedial').fill('Siswa mengikuti remedial tertulis di kelas.');
+        assert.equal(await page.locator('[data-remedial-preview]').textContent(), '86,50');
+        const clipped = await page.locator('#form-remedial label, #form-remedial input:visible, #form-remedial .button, #form-remedial dt, .remedial-table td').evaluateAll(els => els.filter(el => el.scrollWidth > el.clientWidth + 2).map(el => el.textContent.trim()));
+        assert.deepEqual(clipped,[],`Form remedial terpotong ${width}px`);
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `Halaman remedial melebar ${width}px`);
+        if (width !== 320) await page.screenshot({path:`${output}/remedial-formulir-${width}.png`});
+
+        const post = page.waitForRequest(request => request.method() === 'POST' && /\/remedial-sts\/\d+$/.test(new URL(request.url()).pathname));
+        await page.getByRole('button',{name:'Simpan remedial',exact:true}).click();
+        const body = new URLSearchParams((await post).postData());
+        assert.equal(body.get('aksi'), 'simpan');
+        assert.equal(body.get('nilai_remedial'), '86,50');
+        assert.equal(body.get('tanggal_remedial'), '2026-09-22');
+        assert.match(body.get('sidik'), /^[0-9a-f]{64}$/);
+        await page.waitForURL('**/audit/remedial-tersimpan');
+        assert.ok(await page.getByText('Remedial disimpan. Nilai STS yang dipakai: 86,50.',{exact:false}).isVisible());
+        assert.ok(await page.getByRole('heading',{name:'Riwayat remedial: Bima Contoh'}).isVisible());
+
+        await page.getByRole('link',{name:'Catat kolektif',exact:true}).click();
+        const batchSave = page.getByRole('button',{name:'Simpan kolektif',exact:true});
+        await page.locator('[data-remedial-simpan]:disabled').waitFor({state:'visible'});
+        assert.ok(await batchSave.isDisabled());
+        await page.getByLabel('Nilai remedial Alya Contoh',{exact:true}).fill('0');
+        await page.getByLabel('Nilai remedial Alya Contoh',{exact:true}).press('Enter');
+        const nilaiBima = page.getByLabel('Nilai remedial Bima Contoh',{exact:true});
+        assert.ok(await nilaiBima.evaluate(input => document.activeElement === input));
+        await nilaiBima.fill('86,50');
+        await page.getByLabel('Tanggal remedial',{exact:true}).fill('2026-09-22');
+        await page.getByLabel('Alasan bersama',{exact:true}).fill('Siswa mengikuti remedial tertulis pada sesi yang sama.');
+        assert.deepEqual(await page.locator('[data-remedial-kolektif] output').allTextContents(),['100,00','86,50']);
+        assert.equal(await page.locator('[data-remedial-jumlah]').textContent(),'2 siswa diisi');
+        const batchOverflow = await page.locator('.remedial-mode .button, [data-remedial-kolektif] label:visible, [data-remedial-kolektif] input:visible, [data-remedial-kolektif] td, [data-remedial-kolektif] .button').evaluateAll(els => els.filter(el => el.scrollWidth > el.clientWidth + 2).map(el => el.textContent.trim()));
+        assert.deepEqual(batchOverflow,[],`Tabel remedial kolektif terpotong ${width}px`);
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `Halaman remedial kolektif melebar ${width}px`);
+        if (width !== 320) await page.screenshot({path:`${output}/remedial-kolektif-${width}.png`});
+
+        const batchPost = page.waitForRequest(request => request.method() === 'POST' && /\/remedial-sts\/kolektif$/.test(new URL(request.url()).pathname));
+        await batchSave.click();
+        const batchBody = new URLSearchParams((await batchPost).postData());
+        assert.deepEqual([...batchBody].filter(([key]) => key.endsWith('[nilai_remedial]')).map(([,value]) => value), ['0','86,50']);
+        assert.equal(batchBody.get('tanggal_remedial'), '2026-09-22');
+        await page.waitForURL('**/audit/remedial-kolektif-tersimpan');
+        assert.ok(await page.getByText('Remedial dicatat untuk 2 siswa. 1 nilai STS berubah.',{exact:false}).isVisible());
+
+        await page.goto('http://localhost/audit/remedial-sumber-kolektif');
+        const manual = page.getByRole('row').filter({hasText:'Bima Contoh'});
+        const sumber = manual.locator('[data-label="Nilai awal"]');
+        assert.match(await sumber.textContent(), /51,13\s+Nilai pengganti manual/);
+        assert.ok(await manual.getByRole('textbox',{name:'Nilai remedial Bima Contoh'}).isVisible());
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `Sumber nilai melebar ${width}px`);
+        if (width !== 320) await page.screenshot({path:`${output}/remedial-sumber-${width}.png`});
+
+        await page.goto('http://localhost/audit/remedial-verifikasi-kolektif');
+        const terkunci = page.getByRole('row').filter({hasText:'Bima Contoh'});
+        assert.match(await terkunci.locator('[data-label="Nilai awal"]').textContent(), /51,13\s+Sumber belum terverifikasi/);
+        assert.ok(await terkunci.getByText('Nilai awal berbeda dari hasil CBT. Perlu verifikasi.').isVisible());
+        assert.equal(await terkunci.getByRole('textbox').count(), 0);
+        const labelOverflow = await page.locator('.remedial-table td, .remedial-sumber').evaluateAll(els => els.filter(el => el.scrollWidth > el.clientWidth + 2).map(el => el.textContent.trim()));
+        assert.deepEqual(labelOverflow,[],`Angka atau status verifikasi terpotong ${width}px`);
+    }
+
     assert.deepEqual(errors,[]);
-    console.log(JSON.stringify({result:'passed',widths:sizes.map(([width]) => width),pages:18,checks:['filters','direct-component','empty-state','no-overflow','horizontal-overview','full-width-table','no-table-horizontal-scroll','32-students','predikat-input','dependent-year-class','date-sort','collective-date-sort','component-creation','unsaved-cancel','unsaved-confirm','save-filters','decimal-input','publication-guard','sts-manual-dirty-guard','sts-manual-confirmation','sts-manual-submit','excel-upload','excel-preview','excel-confirmation']}));
+    console.log(JSON.stringify({result:'passed',widths:sizes.map(([width]) => width),pages:26,checks:['filters','direct-component','empty-state','no-overflow','horizontal-overview','full-width-table','no-table-horizontal-scroll','32-students','predikat-input','dependent-year-class','date-sort','collective-date-sort','component-creation','unsaved-cancel','unsaved-confirm','save-filters','decimal-input','publication-guard','sts-manual-dirty-guard','sts-manual-confirmation','sts-manual-submit','excel-upload','excel-preview','excel-confirmation','sts-remedial-preview','sts-remedial-submit','sts-remedial-kolektif','sts-remedial-sumber','sts-remedial-verifikasi']}));
 } finally { await browser.close(); }

@@ -4,10 +4,10 @@ namespace App\Services\Mobile;
 
 use App\Models\GuruMataPelajaran;
 use App\Models\JadwalUjianCbt;
-use App\Models\KomponenNilai;
 use App\Models\Pengguna;
 use App\Models\SoalCbt;
 use App\Models\UjianCbt;
+use App\Services\Cbt\SinkronkanKomponenUjianTerpusat;
 use App\Services\Cbt\SinkronkanPelaksanaanUjianTerpusat;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
@@ -18,7 +18,10 @@ use Illuminate\Validation\ValidationException;
 
 class PaketSoalMobileService
 {
-    public function __construct(private readonly SinkronkanPelaksanaanUjianTerpusat $sinkronisasi) {}
+    public function __construct(
+        private readonly SinkronkanPelaksanaanUjianTerpusat $sinkronisasi,
+        private readonly SinkronkanKomponenUjianTerpusat $komponen,
+    ) {}
 
     public function daftar(Pengguna $pengguna, array $filter): array
     {
@@ -179,13 +182,13 @@ class PaketSoalMobileService
                     ['nomor_urut' => $soalTerpilih->keys()->search($soalId) + 1, 'bobot' => $bobot],
                 );
             }
-            $this->sinkronkanKelasDanKomponen($paket, $jadwal, $siap);
+            $this->komponen->sinkronkan($paket, $jadwal, $siap);
             $jadwal->update(['ujian_cbt_id' => $paket->id, 'status' => $siap ? 'siap' : 'draft']);
             $jadwal->refresh();
             $this->sinkronisasi->sinkronkanJadwal($jadwal, $pengguna);
 
             return $jadwal;
-        });
+        }, 3);
 
         return $this->rincian($pengguna, $jadwal);
     }
@@ -372,35 +375,4 @@ class PaketSoalMobileService
         ];
     }
 
-    private function sinkronkanKelasDanKomponen(UjianCbt $paket, JadwalUjianCbt $jadwal, bool $buatKomponen): void
-    {
-        $paket->kelasUjianCbt()->whereNotIn('kelas_id', $jadwal->kelas->modelKeys())->delete();
-        $jenisKomponen = match ($jadwal->kegiatanUjianCbt->jenisUjianCbt?->kode) {
-            'STS' => 'sts', 'SAS', 'SAJ' => 'sas_saj', default => 'sumatif',
-        };
-        foreach ($jadwal->kelas as $kelas) {
-            $komponenId = null;
-            $guru = GuruMataPelajaran::query()->where('tahun_pelajaran_id', $jadwal->kegiatanUjianCbt->tahun_pelajaran_id)
-                ->where('mata_pelajaran_id', $jadwal->mata_pelajaran_id)->where('kelas_id', $kelas->id)
-                ->where('aktif', true)->orderBy('id')->first();
-            if ($buatKomponen && $guru && $jadwal->kegiatanUjianCbt->jenisUjianCbt?->dapat_diterapkan_ke_nilai) {
-                $komponen = KomponenNilai::query()->where('guru_mata_pelajaran_id', $guru->id)
-                    ->where('semester', $jadwal->kegiatanUjianCbt->semester)->where('jenis_komponen', $jenisKomponen)
-                    ->when($jenisKomponen === 'sumatif', fn (Builder $query) => $query->where('nama', $jadwal->kegiatanUjianCbt->nama))->first();
-                if (! $komponen) {
-                    $komponen = KomponenNilai::create([
-                        'guru_mata_pelajaran_id' => $guru->id, 'semester' => $jadwal->kegiatanUjianCbt->semester,
-                        'jenis_komponen' => $jenisKomponen, 'nama' => $jadwal->kegiatanUjianCbt->nama,
-                        'tanggal_penilaian' => $jadwal->tanggal,
-                        'urutan' => ((int) KomponenNilai::where('guru_mata_pelajaran_id', $guru->id)->where('semester', $jadwal->kegiatanUjianCbt->semester)->max('urutan')) + 1,
-                        'aktif' => true, 'keterangan' => 'Dibuat otomatis dari Ujian Terpusat CBT.',
-                    ]);
-                } elseif (! $komponen->aktif) {
-                    $komponen->update(['aktif' => true, 'tanggal_penilaian' => $jadwal->tanggal, 'keterangan' => 'Diaktifkan kembali dari Ujian Terpusat CBT.']);
-                }
-                $komponenId = $komponen->id;
-            }
-            $paket->kelasUjianCbt()->updateOrCreate(['kelas_id' => $kelas->id], $buatKomponen ? ['komponen_nilai_id' => $komponenId] : []);
-        }
-    }
 }
