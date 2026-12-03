@@ -7,6 +7,7 @@ use App\Models\Pengguna;
 use App\Models\PertemuanTahfidz;
 use App\Models\SetoranTahfidz;
 use App\Models\SurahTahfidz;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -50,8 +51,9 @@ class SetoranTahfidzService
             // Retry formulir yang sama tidak membuat percobaan hafalan baru.
             $lama = $pertemuan->setoran()->where('token_setoran', $token)->first();
             if ($lama) {
+                $nilaiAwal = $lama->riwayatKoreksi()->oldest('id')->first()?->nilai_sebelum ?? $lama->nilai;
                 if ((int) $lama->penilai_id !== (int) $pengguna->id || (int) $lama->anggota_tahfidz_id !== $anggotaId
-                    || (int) $lama->nomor_surah !== $surah || $lama->nilai !== $nilai || $lama->catatan !== $catatan) {
+                    || (int) $lama->nomor_surah !== $surah || $nilaiAwal !== $nilai || $lama->catatan !== $catatan) {
                     throw ValidationException::withMessages(['token_setoran' => 'Formulir ini sudah digunakan. Muat ulang pertemuan untuk setoran baru.']);
                 }
 
@@ -148,6 +150,68 @@ class SetoranTahfidzService
 
             return count($baris);
         });
+    }
+
+    public function setoranTerakhirPertemuan(PertemuanTahfidz $pertemuan): Builder
+    {
+        $terakhir = $pertemuan->setoran()->selectRaw('max(id)')->groupBy('anggota_tahfidz_id', 'nomor_surah');
+
+        return $pertemuan->setoran()->getQuery()->whereIn('setoran_tahfidz.id', $terakhir->getQuery());
+    }
+
+    public function koreksiKolektif(Pengguna $pengguna, KelompokTahfidz $kelompok, int $pertemuanId, array $data): int
+    {
+        $perubahan = [];
+        foreach ($data['koreksi'] as $id => $sel) {
+            if (! is_int($id) || $id < 1) {
+                throw ValidationException::withMessages(['koreksi' => 'Identitas setoran tidak valid. Muat ulang tabel.']);
+            }
+            if ($sel['nilai'] === null || $sel['nilai'] === '') {
+                continue;
+            }
+            $awal = number_format((float) $sel['nilai_awal'], 2, '.', '');
+            $baru = number_format((float) $sel['nilai'], 2, '.', '');
+            if ($awal !== $baru) {
+                $perubahan[$id] = ['awal' => $awal, 'baru' => $baru];
+            }
+        }
+        if ($perubahan === []) {
+            throw ValidationException::withMessages(['koreksi' => 'Belum ada nilai yang diubah.']);
+        }
+
+        return DB::transaction(function () use ($pengguna, $kelompok, $pertemuanId, $data, $perubahan) {
+            $kelompok = $this->kunciKelompok($pengguna, $kelompok);
+            $pertemuan = $kelompok->pertemuan()->findOrFail($pertemuanId);
+            $peserta = $this->peserta($kelompok)->getQuery()->select('anggota_tahfidz.id')
+                ->when(! empty($data['siswa']), fn ($q) => $q->whereKey($data['siswa']));
+            $setoran = $this->setoranTerakhirPertemuan($pertemuan)->whereKey(array_keys($perubahan))
+                ->whereIn('anggota_tahfidz_id', $peserta)->whereIntegerInRaw('nomor_surah', $data['surah'])
+                ->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+
+            $kesalahan = [];
+            foreach ($perubahan as $id => $sel) {
+                $acuan = $setoran->get($id);
+                if (! $acuan) {
+                    $kesalahan['koreksi.'.$id.'.nilai'] = 'Setoran terbaru tidak lagi tersedia untuk pilihan ini. Muat ulang tabel.';
+                } elseif ($acuan->nilai !== $sel['awal']) {
+                    $kesalahan['koreksi.'.$id.'.nilai'] = 'Nilai sudah berubah. Muat ulang tabel sebelum menyimpan.';
+                }
+            }
+            if ($kesalahan !== []) {
+                throw ValidationException::withMessages($kesalahan);
+            }
+
+            foreach ($perubahan as $id => $sel) {
+                $acuan = $setoran[$id];
+                $acuan->riwayatKoreksi()->create([
+                    'dikoreksi_oleh' => $pengguna->id, 'nilai_sebelum' => $acuan->nilai,
+                    'nilai_sesudah' => $sel['baru'], 'alasan' => $data['alasan'],
+                ]);
+                $acuan->update(['nilai' => $sel['baru']]);
+            }
+
+            return count($perubahan);
+        }, 3);
     }
 
     private function kunciKelompok(Pengguna $pengguna, KelompokTahfidz $kelompok): KelompokTahfidz

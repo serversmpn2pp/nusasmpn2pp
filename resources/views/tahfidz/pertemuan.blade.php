@@ -13,8 +13,11 @@
 
         @include('tahfidz._status-pertemuan', ['jumlahSetoran' => $setoran->total()])
 
+        @if ($bolehEdit && ($bolehCatat || $setoran->total() > 0))
+            @include('tahfidz._mode-setoran', ['modeSetoran' => 'tunggal', 'jumlahSetoran' => $setoran->total()])
+        @endif
+
         @if ($bolehCatat)
-            @include('tahfidz._mode-setoran', ['modeSetoran' => 'tunggal'])
             @php
                 $pilihSiswa = old('anggota_tahfidz_id', session('tahfidz_anggota'));
                 $pilihSurah = old('nomor_surah');

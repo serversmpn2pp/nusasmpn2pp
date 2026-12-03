@@ -26,7 +26,7 @@ try {
         const url = new URL(request.url());
         assert.equal(url.hostname, 'localhost');
         if (request.method() === 'POST') {
-            assert.match(url.pathname, /^\/tahfidz\/\d+\/pertemuan\/\d+\/kolektif$/);
+            assert.match(url.pathname, /^\/tahfidz\/\d+\/pertemuan\/\d+\/kolektif(?:\/edit)?$/);
             submissions.push(new URLSearchParams(request.postData()));
             return route.fulfill({contentType: 'text/html', body: '<title>Batch received</title><p>Batch received</p>'});
         }
@@ -44,7 +44,7 @@ try {
     });
     for (const [width, height] of [[320, 740], [390, 844], [768, 1024], [1024, 768], [1440, 900]]) {
         await page.setViewportSize({width, height});
-        for (const fixture of ['empty', 'table', 'student', 'reference', 'invalid', 'full']) {
+        for (const fixture of ['empty', 'table', 'student', 'reference', 'invalid', 'full', 'koreksi', 'koreksipenuh']) {
             await page.goto('http://localhost/_tf-batch-qa/' + fixture);
             const root = page.locator('.tf-page');
             await root.waitFor();
@@ -53,9 +53,41 @@ try {
             assert.ok(await page.evaluate(() => document.body.scrollWidth <= innerWidth + 1), width + ' ' + fixture + ' body overflow');
             assert.equal(await page.locator('[data-sidebar-item][data-sidebar-search-text="akademik penilaian tahfidz"][aria-current="page"]').count(), 1);
             if (fixture === 'empty') {
-                assert.equal(await root.locator('input[name="surah[]"]').count(), 37);
-                await root.getByText('112. Al-Ikhlas', {exact: true}).click();
-                assert.equal(await root.locator('[data-tf-surah-count]').textContent(), '1/37');
+                const filter = root.locator('[data-tf-batch-filter]');
+                const all = filter.getByRole('checkbox', {name: 'Centang semua surah', exact: true});
+                assert.equal(await filter.locator('input[name="surah[]"]').count(), 37);
+                await all.check();
+                assert.equal(await filter.locator('input[name="surah[]"]:checked').count(), 37);
+                await filter.getByRole('checkbox', {name: '112. Al-Ikhlas', exact: true}).uncheck();
+                assert.equal(await filter.locator('[data-tf-surah-count]').textContent(), '36/37');
+                assert.equal(await all.evaluate(el => el.indeterminate), true);
+                await all.check();
+                await all.uncheck();
+                assert.equal(await filter.locator('[data-tf-surah-count]').textContent(), '0/37');
+            } else if (fixture === 'koreksi' || fixture === 'koreksipenuh') {
+                const cells = root.locator('[data-tf-batch-cell]');
+                const save = root.getByRole('button', {name: 'Simpan koreksi', exact: true});
+                assert.ok(await save.isDisabled());
+                assert.equal(await cells.count(), fixture === 'koreksi' ? 3 : 444);
+                const form = root.locator('[data-tf-batch-form]');
+                assert.ok(await form.evaluate(el => [...new FormData(el)].length < 1000));
+                if (fixture === 'koreksi') {
+                    assert.equal(await cells.first().inputValue(), '85');
+                    assert.ok(await root.getByText('Tidak ada setoran', {exact: true}).isVisible());
+                    assert.equal(await root.getByRole('button', {name: 'Selesaikan pertemuan'}).count(), 0);
+                    const filter = root.locator('[data-tf-batch-filter]');
+                    await filter.locator('summary').click();
+                    const all = filter.getByRole('checkbox', {name: 'Centang semua surah', exact: true});
+                    assert.ok(await all.evaluate(el => el.indeterminate));
+                    await all.check();
+                    assert.equal(await filter.locator('[data-tf-surah-count]').textContent(), '37/37');
+                    await filter.locator('summary').click();
+                    await cells.first().fill('0');
+                    assert.equal(await root.locator('[data-tf-batch-count]').textContent(), '1 nilai diubah');
+                    assert.ok(await save.isEnabled());
+                    await cells.first().fill('85,00');
+                    assert.ok(await save.isDisabled());
+                }
             } else {
                 const table = root.locator('.tf-kolektif-table');
                 const cells = root.locator('[data-tf-batch-cell]');
@@ -67,7 +99,7 @@ try {
                     assert.equal(await cells.first().inputValue(), '');
                     await cells.first().fill('0');
                     await root.getByRole('button', {name: 'Selesaikan pertemuan', exact: true}).click();
-                    assert.ok(dialogs.includes('Masih ada nilai yang belum disimpan. Simpan kolektif terlebih dahulu.'));
+                    assert.ok(dialogs.includes('Masih ada nilai yang belum disimpan. Simpan nilai terlebih dahulu.'));
                     assert.equal(submissions.length, 0);
                     await cells.first().fill('');
                 }
@@ -116,6 +148,17 @@ try {
     const values = [...submissions[0]].filter(([key]) => key.startsWith('nilai[')).map(([, value]) => value);
     assert.deepEqual(values, ['0', '90,25', '', '', '', '']);
     assert.ok(submissions[0].get('token_batch'));
+
+    await page.goto('http://localhost/_tf-batch-qa/koreksi');
+    await fields.first().fill('87,25');
+    await fields.last().fill('0');
+    await page.getByLabel('Alasan koreksi').fill('Pemeriksaan ulang nilai setoran.');
+    await page.getByRole('button', {name: 'Simpan koreksi'}).click();
+    await page.getByText('Batch received', {exact: true}).waitFor();
+    assert.equal(submissions.length, 2);
+    assert.equal(submissions[1].get('_method'), 'PATCH');
+    const updates = [...submissions[1]].filter(([key]) => /^koreksi\[\d+\]\[nilai\]$/.test(key)).map(([, value]) => value);
+    assert.deepEqual(updates, ['87,25', '82', '0']);
     assert.deepEqual(errors, []);
     console.log(JSON.stringify({screenshots, submissions: submissions.length, errors}));
 } finally {

@@ -46,6 +46,8 @@
 .tf-setoran-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 12px 20px; padding: 14px 18px; }
 .tf-setoran-row:has(> a) { grid-template-columns: minmax(0, 1fr) auto auto; }
 .tf-setoran-note { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.tf-setoran-koreksi { margin-top: 8px; padding-left: 10px; border-left: 2px solid var(--ui-divider, #d5e1ed); }
+.tf-setoran-koreksi summary { color: #15477a; font-size: 13px; font-weight: 700; cursor: pointer; }
 .tf-setoran-score { display: grid; min-width: 68px; text-align: center; padding: 6px 10px; border-radius: 6px; background: var(--ui-teal-soft, #e5f3ef); color: #0b5d56; font-variant-numeric: tabular-nums; }
 .tf-setoran-score span { font-size: 13px; }
 .tf-setoran-score strong { font-size: 19px; }
@@ -80,6 +82,8 @@
 .tf-kolektif-surah { margin: 0 20px 18px; }
 .tf-kolektif-surah summary { min-height: 44px; padding-block: 8px; cursor: pointer; font-weight: 700; }
 .tf-kolektif-surah summary > span { margin-left: 8px; color: #0f766e; }
+.tf-surah-semua:not([hidden]) { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 6px 8px; color: #15477a; font-weight: 700; cursor: pointer; }
+.tf-surah-semua input { width: 17px; height: 17px; flex: none; accent-color: #0f766e; }
 .tf-kolektif-surah .tf-target-options { margin-top: 8px; }
 .tf-kolektif-scroll { max-width: 100%; overflow: auto; max-height: 65dvh; overscroll-behavior: contain; scrollbar-gutter: stable; contain: inline-size layout paint; }
 .tf-kolektif-scroll:focus-visible { outline: 2px solid #0f766e; outline-offset: -2px; }
@@ -91,6 +95,7 @@
 .tf-kolektif-table tbody tr:last-child :is(th, td) { border-bottom: 0; }
 .tf-kolektif-table .input { display: block; min-height: 42px; width: 100%; font-variant-numeric: tabular-nums; }
 .tf-kolektif-table .input:not(:placeholder-shown) { border-color: #0f766e; background: #f1faf7; }
+.tf-kolektif-table [data-tf-nilai-awal]:not(.is-edited):not(:invalid) { border-color: var(--ui-divider, #d5e1ed); background: #fff; }
 .tf-kolektif-table .input:invalid { border-color: #b42332; }
 .tf-kolektif-reference { display: block; min-height: 40px; margin-top: 7px; color: var(--ui-muted, #445d71); font-size: 12px; font-weight: 400; }
 .tf-kolektif-reference > span { display: block; }

@@ -33,14 +33,15 @@ class PertemuanTahfidzController extends Controller
     {
         $kelompok = $this->kelompok($request, $kelompok);
         $pertemuan = $kelompok->pertemuan()->findOrFail($pertemuan);
-        $bolehCatat = ! $pertemuan->selesai_pada && $this->akses->catat($request->user(), $kelompok);
+        $bolehEdit = $this->akses->catat($request->user(), $kelompok);
+        $bolehCatat = ! $pertemuan->selesai_pada && $bolehEdit;
         $peserta = $bolehCatat ? $this->layanan->peserta($kelompok)->with('siswa:id,nama_lengkap')->get()
             ->sortBy(fn ($anggota) => $anggota->siswa->nama_lengkap, SORT_NATURAL | SORT_FLAG_CASE) : collect();
         $surah = $bolehCatat ? SurahTahfidz::orderBy('nomor')->get() : collect();
-        $setoran = $pertemuan->setoran()->with(['anggota.siswa:id,nama_lengkap', 'surah', 'penilai:id,nama'])
+        $setoran = $pertemuan->setoran()->with(['anggota.siswa:id,nama_lengkap', 'surah', 'penilai:id,nama', 'koreksiTerakhir.pengoreksi:id,nama'])
             ->latest('id')->paginate(20);
 
-        return view('tahfidz.pertemuan', compact('kelompok', 'pertemuan', 'bolehCatat', 'peserta', 'surah', 'setoran'));
+        return view('tahfidz.pertemuan', compact('kelompok', 'pertemuan', 'bolehCatat', 'bolehEdit', 'peserta', 'surah', 'setoran'));
     }
 
     public function selesaikan(Request $request, int $kelompok, int $pertemuan)
@@ -84,7 +85,7 @@ class PertemuanTahfidzController extends Controller
         $kelompok = $this->kelompok($request, $kelompok);
         $anggota = $kelompok->anggota()->with('siswa:id,nama_lengkap')->findOrFail($anggota);
         $setoran = $anggota->setoran()->whereHas('pertemuan', fn ($q) => $q->where('kelompok_tahfidz_id', $kelompok->id))
-            ->with(['pertemuan', 'surah', 'penilai:id,nama'])
+            ->with(['pertemuan', 'surah', 'penilai:id,nama', 'koreksiTerakhir.pengoreksi:id,nama'])
             ->orderByDesc(PertemuanTahfidz::select('tanggal')->whereColumn('pertemuan_tahfidz.id', 'setoran_tahfidz.pertemuan_tahfidz_id'))
             ->latest('id')->paginate(20);
 

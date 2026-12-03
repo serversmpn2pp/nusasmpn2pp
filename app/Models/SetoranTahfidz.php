@@ -4,6 +4,8 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class SetoranTahfidz extends Model
 {
@@ -31,6 +33,16 @@ class SetoranTahfidz extends Model
     public function penilai(): BelongsTo
     {
         return $this->belongsTo(Pengguna::class, 'penilai_id');
+    }
+
+    public function riwayatKoreksi(): HasMany
+    {
+        return $this->hasMany(RiwayatKoreksiSetoranTahfidz::class);
+    }
+
+    public function koreksiTerakhir(): HasOne
+    {
+        return $this->riwayatKoreksi()->one()->latestOfMany();
     }
 
     public function labelNilai(): string

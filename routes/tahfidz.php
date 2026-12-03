@@ -37,6 +37,8 @@ Route::prefix('tahfidz/{kelompok}/pertemuan/{pertemuan}/kolektif')->name('tahfid
     ->controller(SetoranKolektifTahfidzController::class)->group(function () {
         Route::get('/', 'index')->name('index');
         Route::post('/', 'store')->middleware('throttle:30,1,tahfidz-kolektif:')->name('store');
+        Route::get('/edit', 'edit')->name('edit');
+        Route::patch('/edit', 'update')->middleware('throttle:30,1,tahfidz-koreksi:')->name('update');
     });
 
 Route::prefix('tahfidz')->name('tahfidz.')->middleware('akun_pegawai')->group(function () {

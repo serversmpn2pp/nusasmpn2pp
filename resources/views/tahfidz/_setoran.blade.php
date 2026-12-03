@@ -7,6 +7,14 @@
                     <p class="person-name">{{ $riwayatSiswa ? $item->surah->nama : $item->anggota->siswa->nama_lengkap }}</p>
                     <p class="person-meta">{{ $riwayatSiswa ? $item->pertemuan->tanggal->locale('id')->translatedFormat('j F Y') : $item->surah->nama }} &middot; {{ $item->penilai?->nama ?? 'Penilai tidak tersedia' }}</p>
                     @if (filled($item->catatan))<p class="tf-setoran-note">{{ $item->catatan }}</p>@endif
+                    @if ($koreksiTerakhir = $item->koreksiTerakhir)
+                        <details class="tf-setoran-koreksi">
+                            <summary>Terakhir dikoreksi</summary>
+                            <p class="person-meta">{{ $koreksiTerakhir->created_at->format('d/m/Y H:i') }} &middot; {{ $koreksiTerakhir->pengoreksi?->nama ?? 'Pengoreksi tidak tersedia' }}</p>
+                            <p class="person-meta">{{ number_format((float) $koreksiTerakhir->nilai_sebelum, 2, ',', '') }} &rarr; {{ number_format((float) $koreksiTerakhir->nilai_sesudah, 2, ',', '') }}</p>
+                            <p class="tf-setoran-note">{{ $koreksiTerakhir->alasan }}</p>
+                        </details>
+                    @endif
                 </div>
                 <div class="tf-setoran-score"><span>Nilai</span><strong>{{ $item->labelNilai() }}</strong></div>
                 @if (! $riwayatSiswa)

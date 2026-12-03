@@ -6,11 +6,13 @@ use App\Models\KelompokTahfidz;
 use App\Models\NotifikasiPengguna;
 use App\Models\OrangTuaWali;
 use App\Models\Pegawai;
+use App\Models\PertemuanTahfidz;
 use App\Models\Pengguna;
 use App\Models\Peran;
 use App\Models\SetoranTahfidz;
 use App\Models\Siswa;
 use App\Models\TahunPelajaran;
+use App\Services\Tahfidz\CapaianTahfidzService;
 use App\Services\Tahfidz\RekapTahfidzService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
@@ -281,6 +283,113 @@ class TahfidzKolektifTest extends TestCase
         $payload['token_batch'] = (string) Str::uuid();
         $this->post($this->url($kelompok, $pertemuan), $payload)->assertSessionHasErrors('nilai');
         $this->assertDatabaseCount('setoran_tahfidz', 555);
+
+        $edit = $this->get($this->urlKoreksi($kelompok, $pertemuan, $filter))->assertOk()
+            ->assertViewHas('anggota', fn ($items) => $items->count() === 12 && $items->total() === 15);
+        $this->assertSame(444, substr_count($edit->getContent(), 'data-tf-nilai-awal='));
+        $this->capture('koreksipenuh', $edit->getContent());
+        $this->get($this->urlKoreksi($kelompok, $pertemuan, [...$filter, 'page' => 2]))->assertOk()
+            ->assertViewHas('anggota', fn ($items) => $items->count() === 3 && $items->first()->is($anggota[12]));
+    }
+
+    public function test_koreksi_kolektif_pertemuan_selesai_mengubah_nilai_tanpa_setoran_dan_notifikasi_baru(): void
+    {
+        Queue::fake();
+        [$guru, $kelompok, $pertemuan, $anggota] = $this->data();
+        $ortu = Pengguna::create(['nama' => 'Wali Simulasi', 'username' => 'wali-koreksi', 'peran' => 'orang_tua',
+            'kata_sandi' => 'UjiKolektif2026', 'aktif' => true]);
+        $wali = OrangTuaWali::create(['pengguna_id' => $ortu->id, 'nama_lengkap' => $ortu->nama]);
+        $wali->siswa()->attach($anggota[0]->siswa_id, ['hubungan' => 'wali', 'utama' => true]);
+        $lama = $this->setoran($pertemuan, $anggota[0]->id, 112, 70, $guru);
+        $a = $this->setoran($pertemuan, $anggota[0]->id, 112, 85, $guru);
+        $b = $this->setoran($pertemuan, $anggota[1]->id, 113, 90, $guru);
+        $tetap = $this->setoran($pertemuan, $anggota[1]->id, 112, 82, $guru);
+        $urlPertemuan = route('tahfidz.pertemuan.show', [$kelompok, $pertemuan]);
+        $this->actingAs($guru)->post(route('tahfidz.pertemuan.selesaikan', [$kelompok, $pertemuan]))->assertSessionHasNoErrors();
+        $statusAsli = $pertemuan->fresh()->getAttributes();
+        $this->assertDatabaseCount('notifikasi_pengguna', 1);
+        $this->get($urlPertemuan)->assertOk()->assertSeeText('Edit nilai kolektif')->assertDontSeeText('Catat setoran');
+        $this->get($this->url($kelompok, $pertemuan))->assertRedirect($urlPertemuan);
+        $this->post($this->url($kelompok, $pertemuan), $this->payload($anggota))->assertSessionHasErrors('pertemuan');
+
+        $url = $this->urlKoreksi($kelompok, $pertemuan);
+        $form = $this->get($url)->assertOk()->assertSeeText('Edit Nilai Kolektif Tahfidz')
+            ->assertSeeText('Centang semua surah')->assertSee('name="koreksi['.$a->id.'][nilai]"', false)
+            ->assertDontSee('name="koreksi['.$lama->id.'][nilai]"', false)->assertDontSeeText('Selesaikan pertemuan');
+        $this->capture('koreksi', $form->getContent());
+        $this->assertStringContainsString('no-store', $form->headers->get('Cache-Control'));
+        $data = ['surah' => [112, 113], 'alasan' => 'Nilai disesuaikan dengan catatan penilaian.', 'koreksi' => [
+            $a->id => ['nilai_awal' => '85.00', 'nilai' => '87,25'],
+            $b->id => ['nilai_awal' => '90.00', 'nilai' => '0'],
+            $tetap->id => ['nilai_awal' => '82.00', 'nilai' => ''],
+        ]];
+        $this->from($url)->patch($url, $data)->assertSessionHasNoErrors()
+            ->assertRedirect($this->urlKoreksi($kelompok, $pertemuan, ['surah' => [112, 113]]));
+        $this->assertDatabaseCount('setoran_tahfidz', 4);
+        $this->assertDatabaseCount('riwayat_koreksi_setoran_tahfidz', 2);
+        $this->assertDatabaseCount('notifikasi_pengguna', 1);
+        $this->assertSame(['70.00', '87.25', '0.00', '82.00'], $pertemuan->setoran()->orderBy('id')->get()->pluck('nilai')->all());
+        $this->assertSame($statusAsli, $pertemuan->fresh()->getAttributes());
+        $this->assertSame($a->penilai_id, $a->fresh()->penilai_id);
+        $this->assertSame($a->token_setoran, $a->fresh()->token_setoran);
+        $this->assertDatabaseHas('riwayat_koreksi_setoran_tahfidz', ['setoran_tahfidz_id' => $a->id,
+            'dikoreksi_oleh' => $guru->id, 'nilai_sebelum' => 85, 'nilai_sesudah' => 87.25, 'alasan' => $data['alasan']]);
+        $this->get($urlPertemuan)->assertOk()->assertSeeText('Terakhir dikoreksi')->assertSeeText($data['alasan']);
+        $anak = app(CapaianTahfidzService::class)->perkembanganAnak($anggota[0]->siswa_id);
+        $this->assertSame('87.25', $anak['baris']->firstWhere('surah.nomor', 112)['terbaru']->nilai);
+
+        $this->post(route('tahfidz.setoran.store', [$kelompok, $pertemuan]), [
+            'anggota_tahfidz_id' => $a->anggota_tahfidz_id, 'nomor_surah' => 112, 'nilai' => 85, 'token_setoran' => $a->token_setoran,
+        ])->assertSessionHasNoErrors();
+        $this->assertSame('87.25', $a->fresh()->nilai);
+    }
+
+    public function test_koreksi_menolak_input_tidak_valid_data_lama_dan_di_luar_pertemuan_secara_atomik(): void
+    {
+        [$guru, $kelompok, $pertemuan, $anggota] = $this->data();
+        $sesiLain = $kelompok->pertemuan()->create(['tanggal' => '2026-11-12']);
+        $lama = $this->setoran($pertemuan, $anggota[0]->id, 112, 75, $guru);
+        $a = $this->setoran($pertemuan, $anggota[0]->id, 112, 88, $guru);
+        $b = $this->setoran($pertemuan, $anggota[1]->id, 113, 90, $guru);
+        $lain = $this->setoran($sesiLain, $anggota[1]->id, 113, 83, $guru);
+        $url = $this->urlKoreksi($kelompok, $pertemuan);
+        $data = ['surah' => [112, 113], 'alasan' => 'Pemeriksaan ulang nilai.', 'koreksi' => [
+            $a->id => ['nilai_awal' => '88.00', 'nilai' => '91'], $b->id => ['nilai_awal' => '90.00', 'nilai' => '89'],
+        ]];
+        $this->actingAs($guru);
+        $this->from($url)->patch($url, [...$data, 'alasan' => ''])->assertSessionHasErrors('alasan');
+        $salah = $data;
+        $salah['koreksi'][$b->id]['nilai'] = '101';
+        $this->from($url)->patch($url, $salah)->assertSessionHasErrors('koreksi.'.$b->id.'.nilai')
+            ->assertSessionHasInput('koreksi.'.$a->id.'.nilai', '91');
+        foreach ([$lama, $lain] as $luar) {
+            $this->patch($url, [...$data, 'koreksi' => $data['koreksi'] + [$luar->id => ['nilai_awal' => $luar->nilai, 'nilai' => '78']]])
+                ->assertSessionHasErrors('koreksi.'.$luar->id.'.nilai');
+        }
+        $this->patch($url, [...$data, 'surah' => [112]])->assertSessionHasErrors('koreksi.'.$b->id.'.nilai');
+        $this->patch($url, [...$data, 'siswa' => $anggota[0]->id])->assertSessionHasErrors('koreksi.'.$b->id.'.nilai');
+        $b->update(['nilai' => 92]);
+        $this->from($url)->patch($url, $data)->assertSessionHasErrors(['koreksi.'.$b->id.'.nilai' => 'Nilai sudah berubah. Muat ulang tabel sebelum menyimpan.']);
+        $this->assertSame('88.00', $a->fresh()->nilai);
+        $this->assertSame('92.00', $b->fresh()->nilai);
+        $this->assertDatabaseCount('riwayat_koreksi_setoran_tahfidz', 0);
+    }
+
+    public function test_koreksi_hanya_untuk_pembimbing_kelompok_yang_aktif(): void
+    {
+        [$guru, $kelompok, $pertemuan, $anggota] = $this->data();
+        [$guruLain] = $this->data();
+        $a = $this->setoran($pertemuan, $anggota[0]->id, 112, 88, $guru);
+        $url = $this->urlKoreksi($kelompok, $pertemuan);
+        $data = ['surah' => [112], 'alasan' => 'Pemeriksaan ulang nilai.', 'koreksi' => [$a->id => ['nilai_awal' => 88, 'nilai' => 95]]];
+        $this->actingAs($guruLain)->get($url)->assertNotFound();
+        $this->patch($url, $data)->assertNotFound();
+        $this->actingAs(Pengguna::where('username', 'administrator')->sole())->get($url)->assertForbidden();
+        $this->patch($url, $data)->assertForbidden();
+        $kelompok->update(['aktif' => false]);
+        $this->actingAs($guru)->patch($url, $data)->assertForbidden();
+        $this->assertSame('88.00', $a->fresh()->nilai);
+        $this->assertDatabaseCount('riwayat_koreksi_setoran_tahfidz', 0);
     }
 
     private function data(int $jumlah = 2): array
@@ -324,6 +433,17 @@ class TahfidzKolektifTest extends TestCase
     private function url($kelompok, $pertemuan, array $filter = []): string
     {
         return route('tahfidz.kolektif.index', ['kelompok' => $kelompok, 'pertemuan' => $pertemuan, ...$filter]);
+    }
+
+    private function urlKoreksi(KelompokTahfidz $kelompok, PertemuanTahfidz $pertemuan, array $filter = []): string
+    {
+        return route('tahfidz.kolektif.edit', ['kelompok' => $kelompok, 'pertemuan' => $pertemuan, ...$filter]);
+    }
+
+    private function setoran(PertemuanTahfidz $pertemuan, int $anggotaId, int $surah, int $nilai, Pengguna $guru): SetoranTahfidz
+    {
+        return $pertemuan->setoran()->create(['anggota_tahfidz_id' => $anggotaId, 'nomor_surah' => $surah,
+            'nilai' => $nilai, 'penilai_id' => $guru->id, 'token_setoran' => (string) Str::uuid()]);
     }
 
     private function capture(string $nama, string $html): void

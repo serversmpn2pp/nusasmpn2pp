@@ -13,6 +13,11 @@ class SetoranKolektifTahfidzController extends Controller
 {
     public const SISWA_PER_HALAMAN = 15;
 
+    // Each edited grade submits two fields; all 37 surahs must fit under max_input_vars.
+    public const SISWA_KOREKSI_PER_HALAMAN = 12;
+
+    private const ATURAN_ANGKA = ['numeric', 'regex:/^\d{1,3}(?:\.\d{1,2})?$/D', 'between:0,100'];
+
     public function __construct(
         private readonly AksesTahfidz $akses,
         private readonly SetoranTahfidzService $layanan,
@@ -20,26 +25,49 @@ class SetoranKolektifTahfidzController extends Controller
 
     public function index(Request $request, int $kelompok, int $pertemuan)
     {
+        return $this->halaman($request, $kelompok, $pertemuan, koreksi: false);
+    }
+
+    public function edit(Request $request, int $kelompok, int $pertemuan)
+    {
+        return $this->halaman($request, $kelompok, $pertemuan, koreksi: true);
+    }
+
+    private function halaman(Request $request, int $kelompok, int $pertemuan, bool $koreksi)
+    {
         [$kelompok, $pertemuan] = $this->konteks($request, $kelompok, $pertemuan);
-        if ($pertemuan->selesai_pada) {
+        if (! $koreksi && $pertemuan->selesai_pada) {
             return redirect()->route('tahfidz.pertemuan.show', [$kelompok, $pertemuan])
                 ->with('berhasil', 'Pertemuan sudah selesai. Riwayat setoran tetap tersedia.');
         }
         $filter = $request->validate($this->aturanFilter());
-        $peserta = $this->layanan->peserta($kelompok)->with('siswa:id,nama_lengkap')->get()
+        $pesertaQuery = $this->layanan->peserta($kelompok)->getQuery();
+        if ($koreksi) {
+            $pesertaQuery->whereHas('setoran', fn ($q) => $q->where('pertemuan_tahfidz_id', $pertemuan->id));
+        }
+        $peserta = (clone $pesertaQuery)->with('siswa:id,nama_lengkap')->get()
             ->sortBy(fn ($anggota) => $anggota->siswa->nama_lengkap, SORT_NATURAL | SORT_FLAG_CASE)->values();
         $siswaDipilih = isset($filter['siswa']) ? (int) $filter['siswa'] : null;
         abort_if($siswaDipilih && ! $peserta->contains('id', $siswaDipilih), 404);
         $surah = SurahTahfidz::whereBetween('nomor', [78, 114])->orderBy('nomor')->get();
-        $surahDipilih = $surah->whereIn('nomor', $filter['surah'] ?? [])->values();
-        $anggota = $surahDipilih->isEmpty() ? null : $this->layanan->peserta($kelompok)
+        $nomorDipilih = $koreksi && ! $request->hasAny(['surah', 'siswa'])
+            ? $pertemuan->setoran()->distinct()->pluck('nomor_surah')->all()
+            : ($filter['surah'] ?? []);
+        $surahDipilih = $surah->whereIn('nomor', $nomorDipilih)->values();
+        $anggota = $surahDipilih->isEmpty() ? null : $pesertaQuery
+            ->when($koreksi, fn ($q) => $q->whereHas('setoran', fn ($setoran) => $setoran
+                ->where('pertemuan_tahfidz_id', $pertemuan->id)->whereIn('nomor_surah', $surahDipilih->pluck('nomor'))))
             ->when($siswaDipilih, fn ($q) => $q->whereKey($siswaDipilih))
             ->orderBy(Siswa::select('nama_lengkap')->whereColumn('siswa.id', 'anggota_tahfidz.siswa_id'))
             ->orderBy('anggota_tahfidz.id')
             ->select('anggota_tahfidz.*')->with('siswa:id,nama_lengkap')
-            ->paginate(self::SISWA_PER_HALAMAN)->withQueryString();
+            ->paginate($koreksi ? self::SISWA_KOREKSI_PER_HALAMAN : self::SISWA_PER_HALAMAN)->withQueryString();
         $terakhir = collect();
-        if ($anggota?->isNotEmpty()) {
+        if ($koreksi && $anggota?->isNotEmpty()) {
+            $terakhir = $this->layanan->setoranTerakhirPertemuan($pertemuan)
+                ->whereIn('anggota_tahfidz_id', $anggota->pluck('id'))->whereIn('nomor_surah', $surahDipilih->pluck('nomor'))
+                ->get(['id', 'anggota_tahfidz_id', 'nomor_surah', 'nilai'])->groupBy('anggota_tahfidz_id')->map(fn ($nilai) => $nilai->keyBy('nomor_surah'));
+        } elseif ($anggota?->isNotEmpty()) {
             $peringkat = SetoranTahfidz::query()->join('pertemuan_tahfidz as pertemuan', 'pertemuan.id', '=', 'setoran_tahfidz.pertemuan_tahfidz_id')
                 ->where('pertemuan.kelompok_tahfidz_id', $kelompok->id)->whereDate('pertemuan.tanggal', '<=', $pertemuan->tanggal->toDateString())
                 ->whereIn('setoran_tahfidz.anggota_tahfidz_id', $anggota->pluck('id'))
@@ -53,7 +81,7 @@ class SetoranKolektifTahfidzController extends Controller
         $jumlahSetoran = $pertemuan->setoran()->count();
 
         return response()->view('tahfidz.kolektif', compact(
-            'kelompok', 'pertemuan', 'peserta', 'siswaDipilih', 'surah', 'surahDipilih', 'anggota', 'terakhir', 'jumlahSetoran'
+            'kelompok', 'pertemuan', 'peserta', 'siswaDipilih', 'surah', 'surahDipilih', 'anggota', 'terakhir', 'jumlahSetoran', 'koreksi'
         ))->header('Cache-Control', 'private, no-store');
     }
 
@@ -74,7 +102,7 @@ class SetoranKolektifTahfidzController extends Controller
             'token_batch' => ['required', 'uuid'],
             'nilai' => ['required', 'array', 'min:1', 'max:'.($api ? 1 : self::SISWA_PER_HALAMAN)],
             'nilai.*' => ['required', 'array', 'min:1', 'max:37'],
-            'nilai.*.*' => ['nullable', 'numeric', 'regex:/^\d{1,3}(?:\.\d{1,2})?$/D', 'between:0,100'],
+            'nilai.*.*' => ['nullable', ...self::ATURAN_ANGKA],
         ], [
             'nilai.*.*.regex' => 'Masukkan nilai 0-100 dengan maksimal dua angka desimal.',
             'nilai.*.*.between' => 'Nilai harus antara 0 dan 100.',
@@ -91,6 +119,37 @@ class SetoranKolektifTahfidzController extends Controller
             'kelompok' => $kelompok, 'pertemuan' => $pertemuan,
             'surah' => $data['surah'], 'siswa' => $data['siswa'] ?? null, 'page' => $data['page'] ?? null,
         ])->with('berhasil', $pesan);
+    }
+
+    public function update(Request $request, int $kelompok, int $pertemuan)
+    {
+        [$kelompok, $pertemuan] = $this->konteks($request, $kelompok, $pertemuan);
+        if (is_array($koreksi = $request->input('koreksi'))) {
+            $request->merge(['koreksi' => array_map(fn ($sel) => is_array($sel) ? array_map(
+                fn ($nilai) => is_string($nilai) ? str_replace(',', '.', trim($nilai)) : $nilai,
+                $sel,
+            ) : $sel, $koreksi)]);
+        }
+        $data = $request->validate([
+            ...$this->aturanFilter(),
+            'surah' => ['required', 'array', 'list', 'min:1', 'max:37'],
+            'alasan' => ['required', 'string', 'max:500'],
+            'koreksi' => ['required', 'array', 'min:1', 'max:'.(self::SISWA_KOREKSI_PER_HALAMAN * 37)],
+            'koreksi.*' => ['required', 'array:nilai,nilai_awal'],
+            'koreksi.*.nilai' => ['present', 'nullable', ...self::ATURAN_ANGKA],
+            'koreksi.*.nilai_awal' => ['required', ...self::ATURAN_ANGKA],
+        ], [
+            'alasan.required' => 'Isi alasan koreksi nilai.',
+            'koreksi.*.nilai.regex' => 'Masukkan nilai 0-100 dengan maksimal dua angka desimal.',
+            'koreksi.*.nilai.between' => 'Nilai harus antara 0 dan 100.',
+            'koreksi.*.nilai.numeric' => 'Isian nilai harus berupa angka.',
+        ]);
+        $jumlah = $this->layanan->koreksiKolektif($request->user(), $kelompok, $pertemuan->id, $data);
+
+        return redirect()->route('tahfidz.kolektif.edit', [
+            'kelompok' => $kelompok, 'pertemuan' => $pertemuan,
+            'surah' => $data['surah'], 'siswa' => $data['siswa'] ?? null, 'page' => $data['page'] ?? null,
+        ])->with('berhasil', $jumlah.' nilai berhasil dikoreksi. Riwayat koreksi tersimpan.');
     }
 
     private function aturanFilter(): array

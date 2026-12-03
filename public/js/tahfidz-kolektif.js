@@ -1,20 +1,46 @@
 (() => {
     const filters = document.querySelector('[data-tf-batch-filter]');
     const surahCount = filters?.querySelector('[data-tf-surah-count]');
-    filters?.addEventListener('change', () => {
-        surahCount.textContent = filters.querySelectorAll('input[name="surah[]"]:checked').length + '/37';
-    });
+    if (filters && surahCount) {
+        const choices = [...filters.querySelectorAll('input[name="surah[]"]')];
+        const allSurah = filters.querySelector('[data-tf-surah-all]');
+        const syncSurah = () => {
+            const chosen = choices.filter(choice => choice.checked).length;
+            surahCount.textContent = chosen + '/' + choices.length;
+            if (allSurah) {
+                allSurah.checked = choices.length > 0 && chosen === choices.length;
+                allSurah.indeterminate = chosen > 0 && chosen < choices.length;
+            }
+        };
+        if (allSurah && choices.length > 0) {
+            allSurah.closest('[data-tf-surah-all-row]').hidden = false;
+            allSurah.addEventListener('change', () => {
+                choices.forEach(choice => { choice.checked = allSurah.checked; });
+                syncSurah();
+            });
+        }
+        filters.addEventListener('change', syncSurah);
+        window.addEventListener('pageshow', syncSurah);
+        syncSurah();
+    }
 
     const form = document.querySelector('[data-tf-batch-form]');
     if (!form) return;
     const cells = [...form.querySelectorAll('[data-tf-batch-cell]')];
     const save = form.querySelector('[data-tf-batch-save]');
     const count = form.querySelector('[data-tf-batch-count]');
+    const koreksi = form.dataset.tfMode === 'koreksi';
     let saving = false;
 
+    function berubah(cell) {
+        const raw = cell.value.trim().replace(',', '.');
+        return raw !== '' && (!koreksi || Number(raw) !== Number(cell.dataset.tfNilaiAwal));
+    }
+
     function refresh() {
-        const filled = cells.filter(cell => cell.value.trim() !== '').length;
-        count.textContent = filled + ' setoran baru';
+        const filled = cells.filter(berubah).length;
+        if (koreksi) cells.forEach(cell => cell.classList.toggle('is-edited', berubah(cell)));
+        count.textContent = filled + (koreksi ? ' nilai diubah' : ' setoran baru');
         save.disabled = saving || filled === 0;
     }
 
@@ -35,13 +61,13 @@
             return;
         }
         cells.forEach(validate);
-        if (!form.reportValidity() || !cells.some(cell => cell.value.trim() !== '')) {
+        if (!form.reportValidity() || !cells.some(berubah)) {
             event.preventDefault();
             return;
         }
         saving = true;
         save.disabled = true;
-        count.textContent = 'Menyimpan setoran...';
+        count.textContent = koreksi ? 'Menyimpan koreksi...' : 'Menyimpan setoran...';
     });
     form.addEventListener('keydown', event => {
         if (event.key !== 'Enter' || event.isComposing || !event.target.matches('[data-tf-batch-cell]')) return;
@@ -54,16 +80,16 @@
         }
     });
     document.querySelector('[data-tf-meeting-close]')?.addEventListener('submit', event => {
-        const filled = cells.find(cell => cell.value.trim() !== '');
+        const filled = cells.find(berubah);
         if (filled) {
             event.preventDefault();
             event.stopImmediatePropagation();
-            window.alert('Masih ada nilai yang belum disimpan. Simpan kolektif terlebih dahulu.');
+            window.alert('Masih ada nilai yang belum disimpan. Simpan nilai terlebih dahulu.');
             filled.focus();
         }
     }, true);
     window.addEventListener('beforeunload', event => {
-        if (!saving && cells.some(cell => cell.value.trim() !== '')) {
+        if (!saving && cells.some(berubah)) {
             event.preventDefault();
             event.returnValue = '';
         }
