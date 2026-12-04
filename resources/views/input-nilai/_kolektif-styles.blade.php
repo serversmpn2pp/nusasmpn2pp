@@ -32,6 +32,13 @@
     .bulk-grade-table tbody th { background: #fff; font-size: .88rem; }
     .bulk-grade-table tbody tr:nth-child(even) > :is(th, td) { background: #f8fafc; }
     .bulk-grade-table td .input, .bulk-grade-table td .select { width: 100%; min-height: 38px; padding: 7px 9px; }
+    .bulk-grade-readonly { min-width: 0; min-height: 38px; overflow-wrap: anywhere; }
+    .bulk-grade-table .bulk-grade-source { display: flex; align-items: flex-start; gap: 4px; line-height: 1.25; overflow-wrap: anywhere; }
+    .bulk-grade-source svg { width: 13px; height: 13px; flex: none; }
+    .bulk-grade-table .bulk-grade-source-manual { color: var(--success-text, #0a6259); font-weight: 600; }
+    .bulk-grade-table td .bulk-grade-reason { margin-top: 4px; font-size: .8rem; }
+    .bulk-grade-remedial { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; margin-top: 4px; color: var(--primary); font-size: .82rem; font-weight: 700; }
+    .bulk-grade-remedial svg { width: 14px; height: 14px; flex: none; }
     .bulk-grade-table td:has([data-changed]) { background: var(--primary-soft); }
     .bulk-grade-cell-error { max-width: 120px; margin: 5px 0 0; overflow-wrap: anywhere; font-size: .76rem; }
     .bulk-grade-footer { color: var(--muted); }

@@ -4,8 +4,10 @@ namespace App\Services\Cbt;
 
 use App\Models\JawabanPesertaUjianCbt;
 use App\Models\NilaiSiswa;
+use App\Models\RiwayatRemedialAsesmenKelas;
 use App\Models\SoalUjianCbt;
 use App\Models\UjianCbt;
+use App\Services\Nilai\NilaiPenggantiCbtService;
 use App\Services\Nilai\PublikasiNilaiService;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -16,6 +18,7 @@ class TerapkanNilaiCbtService
     public function __construct(
         private PublikasiNilaiService $publikasiNilai,
         private KoreksiOtomatisCbtService $koreksiOtomatis,
+        private NilaiPenggantiCbtService $nilaiPengganti,
     ) {}
 
     public function terapkan(UjianCbt $ujianCbt, ?int $penggunaId): array
@@ -108,7 +111,19 @@ class TerapkanNilaiCbtService
                     'komponen_nilai_id' => $komponenNilai->id,
                     'siswa_id' => $siswaId,
                 ]);
-                if ($nilaiSiswa->nilai_remedial_sts !== null && (int) $peserta->nilai_siswa_id !== (int) $nilaiSiswa->id) {
+                if ($ujianCbt->asesmenKelas() && $nilaiSiswa->nilai !== null && $this->nilaiPengganti->nilaiPenggantiSudahTerisi($peserta)) {
+                    $ringkasan['ujian_manual_dipertahankan'] = ($ringkasan['ujian_manual_dipertahankan'] ?? 0) + 1;
+
+                    continue;
+                }
+                if ($nilaiSiswa->nilaiRemedial() !== null && (int) $peserta->nilai_siswa_id !== (int) $nilaiSiswa->id) {
+                    $ringkasan['tujuan_tidak_valid']++;
+
+                    continue;
+                }
+                if ($nilaiSiswa->nilai_remedial_asesmen_kelas !== null
+                    && (int) RiwayatRemedialAsesmenKelas::where('nilai_siswa_id', $nilaiSiswa->id)
+                        ->latest('id')->value('peserta_ujian_cbt_id') !== (int) $peserta->id) {
                     $ringkasan['tujuan_tidak_valid']++;
 
                     continue;
@@ -166,6 +181,9 @@ class TerapkanNilaiCbtService
         }
         if ($ringkasan['tujuan_tidak_valid']) {
             $pesan .= " {$ringkasan['tujuan_tidak_valid']} peserta dilewati karena komponen nilai tujuannya tidak valid.";
+        }
+        if ($ringkasan['ujian_manual_dipertahankan'] ?? 0) {
+            $pesan .= " {$ringkasan['ujian_manual_dipertahankan']} nilai ujian manual dipertahankan.";
         }
 
         return $pesan;

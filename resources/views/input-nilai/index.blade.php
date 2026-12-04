@@ -376,6 +376,13 @@
                         @endif
                     </div>
                 @endif
+                @if (($konteksCbt['asesmen_kelas'] ?? false) && $komponenDipilih->jenis_komponen === 'sumatif' && $komponenDipilih->guruMataPelajaran?->aktif)
+                    <div class="actions">
+                        <a href="{{ route('input-nilai.remedial-asesmen-kelas.index', $komponenDipilih) }}" class="button button-muted">
+                            <i data-lucide="clipboard-pen-line" aria-hidden="true"></i> Catat remedial kolektif
+                        </a>
+                    </div>
+                @endif
 
                 @php
                     $sudahDipublikasikan = $publikasiNilai?->dipublikasikan === true;
@@ -438,7 +445,7 @@
                     </dl>
                 </div>
                 @if ($konteksCbt !== null)
-                    <p class="grade-cbt-status help-text">{{ $konteksCbt['alasan'] ?? 'Nilai pengganti hanya untuk siswa yang tidak mengikuti CBT dan tidak menunggu ujian susulan.' }}</p>
+                    <p class="grade-cbt-status help-text">{{ $konteksCbt['alasan'] ?? (($konteksCbt['asesmen_kelas'] ?? false) ? 'Asesmen Kelas CBT' : 'Nilai pengganti hanya untuk siswa yang tidak mengikuti CBT dan tidak menunggu ujian susulan.') }}</p>
                 @endif
                 @if ($anggotaKelas->isEmpty())
                     <div class="empty-state">Belum ada siswa aktif di kelas ini.</div>
@@ -446,6 +453,9 @@
                     <form action="{{ route('input-nilai.store') }}" method="POST" data-grade-form @if ($konteksCbt !== null) data-grade-cbt @endif>
                         @csrf
                         <input type="hidden" name="komponen_nilai_id" value="{{ $komponenDipilih->id }}">
+                        @isset($konteksCbt['ujian_cbt_id'])
+                            <input type="hidden" name="asesmen_kelas_id" value="{{ $konteksCbt['ujian_cbt_id'] }}">
+                        @endisset
                         @include('input-nilai._filter-fields')
 
                         <div class="table-wrap grade-table-wrap" tabindex="0" role="region" aria-label="Daftar nilai siswa">
@@ -494,8 +504,8 @@
                                             <td data-label="{{ $penilaianPredikat ? 'Predikat' : 'Nilai' }}">
                                                 @if ($alasanKunci !== null)
                                                     <strong>{{ $penilaianPredikat ? ($nilaiLama?->predikat ?? '-') : ($nilaiDipakai === null ? '-' : number_format((float) $nilaiDipakai, 2, ',', '')) }}</strong>
-                                                    @if ($nilaiLama?->nilai_remedial_sts !== null)
-                                                        <p class="person-meta">Nilai awal {{ number_format((float) $nilaiLama->nilai, 2, ',', '') }} &middot; Remedial {{ number_format((float) $nilaiLama->nilai_remedial_sts, 2, ',', '') }}</p>
+                                                    @if ($nilaiLama?->nilaiRemedial() !== null)
+                                                        <p class="person-meta">Nilai awal {{ number_format((float) $nilaiLama->nilai, 2, ',', '') }} &middot; Remedial {{ number_format((float) $nilaiLama->nilaiRemedial(), 2, ',', '') }}</p>
                                                     @endif
                                                 @elseif ($penilaianPredikat)
                                                     <select
@@ -547,16 +557,19 @@
                                                         <p class="person-meta">{{ $nilaiLama->catatan }}</p>
                                                     @endif
                                                 @else
+                                                    @if ($konteksCbt['asesmen_kelas'] ?? false)
+                                                        <label for="catatan_{{ $siswaId }}" class="person-meta">Ujian manual</label>
+                                                    @endif
                                                     <input
                                                         id="catatan_{{ $siswaId }}"
-                                                        aria-label="{{ $konteksCbt === null ? 'Catatan' : 'Alasan nilai pengganti' }} {{ $anggota->siswa?->nama_lengkap }}"
+                                                        aria-label="{{ ($konteksCbt['asesmen_kelas'] ?? false) ? 'Alasan ujian manual' : ($konteksCbt === null ? 'Catatan' : 'Alasan nilai pengganti') }} {{ $anggota->siswa?->nama_lengkap }}"
                                                         name="catatan[{{ $siswaId }}]"
                                                         type="text"
                                                         value="{{ $ambilCatatan($siswaId) }}"
                                                         data-grade-value data-saved-value="{{ $nilaiLama?->catatan }}"
                                                         class="input input-sm @error('catatan.' . $siswaId) is-invalid @enderror"
                                                         maxlength="255"
-                                                        placeholder="{{ $konteksCbt === null ? 'Opsional' : 'Alasan nilai pengganti' }}"
+                                                        placeholder="{{ ($konteksCbt['asesmen_kelas'] ?? false) ? 'Alasan ujian manual' : ($konteksCbt === null ? 'Opsional' : 'Alasan nilai pengganti') }}"
                                                     >
                                                     @error('catatan.' . $siswaId)
                                                         <p class="error-text">{{ $message }}</p>
@@ -572,7 +585,7 @@
                         @if ($konteksCbt === null || $alasanKunciCbt->containsStrict(null))
                             <div class="form-actions grade-save-actions">
                                 <span class="grade-unsaved" data-grade-unsaved role="status" hidden></span>
-                                <button type="submit" class="button button-primary">{{ $konteksCbt === null ? 'Simpan sebagai draf' : 'Simpan nilai pengganti' }}</button>
+                                <button type="submit" class="button button-primary">{{ ($konteksCbt['asesmen_kelas'] ?? false) ? 'Simpan nilai ujian manual' : ($konteksCbt === null ? 'Simpan sebagai draf' : 'Simpan nilai pengganti') }}</button>
                             </div>
                         @endif
                     </form>

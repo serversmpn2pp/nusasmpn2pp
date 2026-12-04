@@ -143,8 +143,17 @@ class InputNilaiService
                 throw ValidationException::withMessages(['komponen_nilai_id' => 'Komponen nilai telah berubah. Muat ulang sebelum menyimpan.']);
             }
             $konteksCbt = $this->nilaiPenggantiCbt->konteks($terkunci, $anggotaKelas, kunci: true);
+            if ($konteksCbt['asesmen_kelas'] ?? false) {
+                if (empty($data['asesmen_kelas_id']) || (int) $data['asesmen_kelas_id'] !== ($konteksCbt['ujian_cbt_id'] ?? null)) {
+                    throw ValidationException::withMessages([
+                        'komponen_nilai_id' => $konteksCbt['alasan'] ?? 'Buka kembali komponen Asesmen Kelas CBT di web sebelum menyimpan nilai ujian manual.',
+                    ]);
+                }
+            } elseif (isset($data['asesmen_kelas_id'])) {
+                throw ValidationException::withMessages(['komponen_nilai_id' => 'Tujuan nilai ujian manual berubah. Muat ulang halaman.']);
+            }
             if ($konteksCbt !== null) {
-                return $this->nilaiPenggantiCbt->simpan($pengguna, $terkunci, $konteksCbt, $data);
+                return $this->nilaiPenggantiCbt->simpan($pengguna, $terkunci, $konteksCbt, $data) > 0;
             }
 
             foreach ($siswaIds as $siswaId) {
@@ -186,6 +195,7 @@ class InputNilaiService
                     $terkunci->batalkanFinalisasiStsManual();
                 }
             }
+
             return true;
         }, 3);
 

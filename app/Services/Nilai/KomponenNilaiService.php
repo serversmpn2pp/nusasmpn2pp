@@ -106,9 +106,14 @@ class KomponenNilaiService
             $this->kunciPenugasan([$komponen->guru_mata_pelajaran_id, $data['guru_mata_pelajaran_id']]);
             $cakupanBerubah = (int) $komponen->guru_mata_pelajaran_id !== (int) $data['guru_mata_pelajaran_id']
                 || $komponen->semester !== $data['semester'] || $komponen->jenis_komponen !== $data['jenis_komponen'];
-            if ($cakupanBerubah && KomponenNilai::query()->lockForUpdate()->findOrFail($komponen->id)
-                    ->nilaiSiswa()->whereNotNull('nilai_remedial_sts')->exists()) {
-                throw ValidationException::withMessages(['jenis_komponen' => 'Penugasan, semester, dan jenis tidak dapat diubah selama komponen memiliki remedial STS aktif.']);
+            if ($cakupanBerubah) {
+                $terkunci = KomponenNilai::query()->lockForUpdate()->findOrFail($komponen->id);
+                if ($terkunci->nilaiSiswa()->whereNotNull('nilai_remedial_sts')->exists()) {
+                    throw ValidationException::withMessages(['jenis_komponen' => 'Penugasan, semester, dan jenis tidak dapat diubah selama komponen memiliki remedial STS aktif.']);
+                }
+                if ($terkunci->nilaiRemedialAsesmenKelas()->exists()) {
+                    throw ValidationException::withMessages(['jenis_komponen' => 'Penugasan, semester, dan jenis tidak dapat diubah selama komponen memiliki remedial Asesmen Kelas CBT aktif.']);
+                }
             }
             $this->pastikanNamaUnik($data, $komponen);
             $this->pastikanStsDanSasTunggal($data, $komponen);

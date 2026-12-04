@@ -19,6 +19,7 @@ class InputNilaiKolektifService
     public function __construct(
         private readonly InputNilaiService $inputNilai,
         private readonly PublikasiNilaiService $publikasi,
+        private readonly NilaiPenggantiCbtService $nilaiPengganti,
     ) {}
 
     public function alasanTerkunci(KomponenNilai $komponen): ?string
@@ -27,6 +28,7 @@ class InputNilaiKolektifService
             $komponen->kelas_ujian_cbt_exists => 'Dikelola melalui CBT',
             $komponen->dikelola_cbt_terpusat => KomponenNilai::CBT_BELUM_TERTAUT,
             $komponen->sts_manual_difinalisasi_pada !== null => 'STS sudah final',
+            $komponen->nilai_remedial_asesmen_kelas_exists => 'Remedial Asesmen Kelas CBT aktif',
             default => null,
         };
     }
@@ -62,9 +64,9 @@ class InputNilaiKolektifService
         }, 3);
     }
 
-    public function simpan(Pengguna $pengguna, int $penugasanId, string $semester, array $perubahan): array
+    public function simpan(Pengguna $pengguna, int $penugasanId, string $semester, array $perubahan, bool $izinkanUjianManual = false): array
     {
-        return DB::transaction(function () use ($pengguna, $penugasanId, $semester, $perubahan) {
+        return DB::transaction(function () use ($pengguna, $penugasanId, $semester, $perubahan, $izinkanUjianManual) {
             $penugasan = $this->inputNilai->queryGuruMataPelajaranDalamCakupan($pengguna)
                 ->where('aktif', true)->with('mataPelajaran')->lockForUpdate()->findOrFail($penugasanId);
             $komponenIds = collect($perubahan)->pluck('komponen_nilai_id')->map(fn ($id) => (int) $id)->unique()->values();
@@ -77,15 +79,15 @@ class InputNilaiKolektifService
             if ($komponen->count() !== $komponenIds->count()) {
                 throw ValidationException::withMessages(['perubahan' => 'Ada komponen yang tidak sesuai dengan penugasan atau semester ini.']);
             }
-            $komponen->loadExists('kelasUjianCbt');
+            $komponen->loadExists(['kelasUjianCbt', 'nilaiRemedialAsesmenKelas']);
 
             $siswaIds = collect($perubahan)->pluck('siswa_id')->map(fn ($id) => (int) $id)->unique();
-            $siswaAktif = AnggotaKelas::query()
+            $anggotaAktif = AnggotaKelas::query()
                 ->where('kelas_id', $penugasan->kelas_id)
                 ->where('tahun_pelajaran_id', $penugasan->tahun_pelajaran_id)
                 ->where('status_keanggotaan', 'aktif')
-                ->whereIntegerInRaw('siswa_id', $siswaIds)->pluck('siswa_id');
-            if ($siswaIds->diff($siswaAktif)->isNotEmpty()) {
+                ->whereIntegerInRaw('siswa_id', $siswaIds)->get(['id', 'siswa_id', 'kelas_id', 'tahun_pelajaran_id']);
+            if ($siswaIds->diff($anggotaAktif->pluck('siswa_id'))->isNotEmpty()) {
                 throw ValidationException::withMessages(['perubahan' => 'Ada siswa yang tidak terdaftar aktif pada kelas ini.']);
             }
 
@@ -100,12 +102,21 @@ class InputNilaiKolektifService
             )->all();
             Validator::make(['sel' => $masukan], ['sel.*' => $this->inputNilai->aturanIsiNilai($predikat)], $pesan)->validate();
 
+            $konteksUjianManual = collect();
+            if ($izinkanUjianManual) {
+                $tertautCbt = $komponen->filter(fn (KomponenNilai $item) => $item->kelas_ujian_cbt_exists)->load('kelasUjianCbt.ujianCbt');
+                $konteksUjianManual = $tertautCbt->filter(fn ($item) => $this->nilaiPengganti->asesmenKelasDapatDitampilkan($item))
+                    ->map(fn ($item) => $this->nilaiPengganti->konteks($item, $anggotaAktif, kunci: true))
+                    ->filter(fn ($konteks) => $konteks['asesmen_kelas'] ?? false);
+            }
+
             $nilaiLama = NilaiSiswa::query()->whereIntegerInRaw('komponen_nilai_id', $komponenIds)
                 ->whereIntegerInRaw('siswa_id', $siswaIds)->lockForUpdate()->get()
                 ->groupBy('komponen_nilai_id')->map(fn ($nilai) => $nilai->keyBy('siswa_id'));
             $sudahDilihat = [];
             $simpan = [];
             $hapus = [];
+            $ujianManual = [];
             foreach ($perubahan as $index => $sel) {
                 $komponenId = (int) $sel['komponen_nilai_id'];
                 $siswaId = (int) $sel['siswa_id'];
@@ -115,8 +126,12 @@ class InputNilaiKolektifService
                 }
                 $sudahDilihat[$komponenId][$siswaId] = true;
 
-                if ($alasan = $this->alasanTerkunci($komponen->get($komponenId))) {
+                $konteks = $konteksUjianManual->get($komponenId);
+                if ($konteks === null && ($alasan = $this->alasanTerkunci($komponen->get($komponenId)))) {
                     throw ValidationException::withMessages([$lokasi => rtrim($alasan, '.').'. Nilai tidak diubah.']);
+                }
+                if ($konteks === null && (array_key_exists('alasan_ujian_manual', $sel) || array_key_exists('alasan_ujian_manual_awal', $sel) || isset($sel['asesmen_kelas_id']))) {
+                    throw ValidationException::withMessages([$lokasi => 'Tujuan nilai ujian manual berubah. Muat ulang halaman.']);
                 }
                 $tersimpan = $nilaiLama->get($komponenId)?->get($siswaId);
                 $asal = $tersimpan?->{$kunciNilai};
@@ -125,11 +140,28 @@ class InputNilaiKolektifService
                 }
 
                 $nilai = blank($masukan[$index]) ? null : ($predikat ? $masukan[$index] : number_format((float) $masukan[$index], 2, '.', ''));
+                if ($konteks !== null) {
+                    if ($alasan = $this->nilaiPengganti->alasanTerkunci($konteks, $siswaId, $tersimpan)) {
+                        throw ValidationException::withMessages([$lokasi => $alasan]);
+                    }
+                    if ((int) ($sel['asesmen_kelas_id'] ?? 0) !== $konteks['ujian_cbt_id']) {
+                        throw ValidationException::withMessages([$lokasi => 'Acuan Asesmen Kelas CBT berubah. Muat ulang halaman.']);
+                    }
+                    if (trim((string) $tersimpan?->catatan) !== trim((string) ($sel['alasan_ujian_manual_awal'] ?? ''))) {
+                        throw ValidationException::withMessages([$lokasi => 'Alasan ujian manual sudah berubah. Muat ulang halaman.']);
+                    }
+                    $ujianManual[$komponenId]['nilai'][$siswaId] = $nilai;
+                    $ujianManual[$komponenId]['catatan'][$siswaId] = $sel['alasan_ujian_manual'] ?? null;
+                    $ujianManual[$komponenId]['lokasi'][$siswaId] = $lokasi;
+
+                    continue;
+                }
                 if ($nilai === $asal) {
                     continue;
                 }
                 if ($nilai === null && blank($tersimpan?->catatan)) {
                     $hapus[] = $tersimpan->id;
+
                     continue;
                 }
                 $simpan[] = [
@@ -148,6 +180,11 @@ class InputNilaiKolektifService
             }
 
             $jumlah = count($simpan) + count($hapus);
+            foreach ($ujianManual as $komponenId => $data) {
+                $jumlah += $this->nilaiPengganti->simpan(
+                    $pengguna, $komponen->get($komponenId), $konteksUjianManual->get($komponenId), $data, $data['lokasi'],
+                );
+            }
 
             return [
                 'jumlah' => $jumlah,

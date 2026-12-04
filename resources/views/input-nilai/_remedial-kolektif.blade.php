@@ -3,13 +3,12 @@
 @else
     @php
         $bolehSimpan = $baris->contains('boleh', true);
-        $tanggalMinimal = $konteks['jadwal']?->tanggal->toDateString();
         $tanggalLama = old('tanggal_remedial', now()->toDateString());
         $alasanLama = old('alasan');
     @endphp
     <section class="panel remedial-section" aria-label="Remedial kolektif">
     @if ($bolehSimpan)
-    <form method="POST" action="{{ route('input-nilai.remedial-sts.kolektif', $komponen) }}" data-remedial-kolektif>
+    <form method="POST" action="{{ $tujuanKolektif }}" data-remedial-kolektif>
         @csrf
         <div class="panel-pad">
             <h2>Remedial kolektif</h2>
@@ -24,13 +23,15 @@
                     <textarea id="alasan_remedial_kolektif" name="alasan" class="input" rows="2" maxlength="500" required>{{ is_string($alasanLama) ? $alasanLama : '' }}</textarea>
                 </div>
             </div>
-            <p class="help-text">Hanya baris yang diisi akan disimpan. Baris kosong tidak menghapus remedial lama.</p>
+            @if ($kolomRemedial === 'nilai_remedial_sts')
+                <p class="help-text">Hanya baris yang diisi akan disimpan. Baris kosong tidak menghapus remedial lama.</p>
+            @endif
         </div>
     @endif
 
         <div class="table-wrap" role="region" aria-label="Tabel remedial kolektif" tabindex="0">
             <table class="employee-table placement-table remedial-table remedial-batch-table">
-                <thead><tr><th scope="col">Siswa</th><th scope="col">Nilai awal</th><th scope="col">Remedial tersimpan</th><th scope="col">Nilai remedial baru</th><th scope="col">Nilai STS dipakai</th></tr></thead>
+                <thead><tr><th scope="col">Siswa</th><th scope="col">{{ $labelNilaiAwal ?? 'Nilai awal' }}</th><th scope="col">Remedial tersimpan</th><th scope="col">Nilai remedial baru</th><th scope="col">{{ $labelNilaiDipakai }}</th></tr></thead>
                 <tbody>
                     @foreach ($baris as $row)
                         @php
@@ -44,11 +45,19 @@
                         @endphp
                         <tr>
                             <td data-label="Siswa"><strong>{{ $nama }}</strong></td>
-                            <td data-label="Nilai awal">
+                            <td data-label="{{ $labelNilaiAwal ?? 'Nilai awal' }}">
                                 {{ $angka($hasil?->nilai) }}
                                 @if ($hasil?->nilai !== null)<span class="remedial-sumber">{{ $labelSumber($row['sumber']) }}</span>@endif
                             </td>
-                            <td data-label="Remedial tersimpan">{{ $angka($hasil?->nilai_remedial_sts) }}</td>
+                            <td data-label="Remedial tersimpan">
+                                {{ $angka($hasil?->{$kolomRemedial}) }}
+                                @if (isset($tautanRiwayat) && $row['ada_riwayat'])
+                                    <a class="remedial-riwayat-link" href="{{ $tautanRiwayat($anggotaId) }}"
+                                        aria-label="Riwayat remedial {{ $nama }}" title="Riwayat remedial">
+                                        <i data-lucide="history" aria-hidden="true"></i> Riwayat
+                                    </a>
+                                @endif
+                            </td>
                             <td data-label="Nilai remedial baru">
                                 @if ($row['boleh'])
                                     <input type="hidden" name="siswa[{{ $anggotaId }}][sidik]"
@@ -64,7 +73,7 @@
                                 @endif
                                 @if ($pesan)<p id="error-remedial-{{ $anggotaId }}" class="error-text remedial-batch-error">{{ $pesan }}</p>@endif
                             </td>
-                            <td data-label="Nilai STS dipakai"><strong>
+                            <td data-label="{{ $labelNilaiDipakai }}"><strong>
                                 @if ($row['boleh'])
                                     <output for="nilai-remedial-{{ $anggotaId }}" aria-live="off" data-tersimpan="{{ $angka($hasil->nilaiAkademik()) }}">{{ $angka($hasil->nilaiAkademik()) }}</output>
                                 @else
@@ -81,7 +90,7 @@
             <span class="help-text" role="status" data-remedial-jumlah>0 siswa diisi</span>
             <div class="actions">
                 @if ($errors->any())
-                    <a href="{{ route('input-nilai.remedial-sts.index', [$komponen, 'mode' => 'kolektif']) }}" class="button button-muted">
+                    <a href="{{ $tujuanMuatUlang }}" class="button button-muted">
                         <i data-lucide="refresh-cw" aria-hidden="true"></i> Muat ulang tabel
                     </a>
                 @endif

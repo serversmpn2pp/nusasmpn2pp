@@ -211,7 +211,7 @@ class DataProfilSiswaTerpadu
                     ->when($c['kelas_mapel'], fn (Builder $a) => $a->orWhere(fn (Builder $m) => $m
                         ->whereIn('kelas_id', $c['kelas_mapel'])->where('pegawai_id', $c['pegawai_mapel'])))))
             ->with(['guruMataPelajaran.mataPelajaran:id,nama', 'guruMataPelajaran.kelas:id,nama,tingkat',
-                'nilaiSiswa' => fn ($q) => $q->where('siswa_id', $siswa->id)->select('id', 'komponen_nilai_id', 'nilai', 'nilai_remedial_sts', 'predikat', 'catatan')]);
+                'nilaiSiswa' => fn ($q) => $q->where('siswa_id', $siswa->id)->select('id', 'komponen_nilai_id', 'nilai', 'nilai_remedial_sts', 'nilai_remedial_asesmen_kelas', 'predikat', 'catatan')]);
     }
 
     private function tanpaNilai(Builder $query, Siswa $siswa): Builder

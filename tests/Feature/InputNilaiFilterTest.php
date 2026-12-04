@@ -6,17 +6,21 @@ use App\Models\AnggotaKelas;
 use App\Models\GuruMataPelajaran;
 use App\Models\JenisUjianCbt;
 use App\Models\Kelas;
+use App\Models\KelasUjianCbt;
 use App\Models\KomponenNilai;
 use App\Models\MataPelajaran;
 use App\Models\NilaiSiswa;
 use App\Models\Pegawai;
 use App\Models\Pengguna;
 use App\Models\Peran;
+use App\Models\PesertaUjianCbt;
 use App\Models\PublikasiNilaiSiswa;
-use App\Models\SkemaBobotNilai;
 use App\Models\Siswa;
+use App\Models\SkemaBobotNilai;
+use App\Models\SoalCbt;
 use App\Models\TahunPelajaran;
 use App\Models\UjianCbt;
+use App\Services\Cbt\TerapkanNilaiCbtService;
 use App\Services\Nilai\RekapNilaiRaporService;
 use App\Support\PenulisExcelNilaiRapor;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -296,6 +300,171 @@ class InputNilaiFilterTest extends TestCase
         $this->assertNull($lama->fresh()->nilai);
         $this->assertSame('Catatan dipertahankan', $lama->fresh()->catatan);
         $this->assertFalse($sumatif->nilaiSiswa()->exists());
+    }
+
+    public function test_kolektif_asesmen_kelas_cbt_bisa_dipilih_tetapi_hanya_sel_manual_yang_terbuka(): void
+    {
+        $d = $this->data();
+        $komponen = $this->komponen($d['mapelA'], 'sumatif', 'Sumatif Bangun Ruang Sisi Lengkung');
+        $kelas = $this->asesmenKelas($d, $komponen, 'LUAS');
+        $this->pesertaAsesmen($kelas, $d['siswa']);
+        $sudahCbt = $this->siswa($d['tahun'], $d['kelasA'], 'Peserta sudah dinilai', '26003', 2);
+        $nilaiCbt = $komponen->nilaiSiswa()->create(['siswa_id' => $sudahCbt->id, 'nilai' => 96, 'catatan' => 'Catatan koreksi']);
+        $this->pesertaAsesmen($kelas, $sudahCbt, ['status' => 'selesai', 'nilai_siswa_id' => $nilaiCbt->id]);
+        $selesai = $this->siswa($d['tahun'], $d['kelasA'], 'Peserta menunggu penilaian', '26004', 3);
+        $this->pesertaAsesmen($kelas, $selesai, ['status' => 'selesai']);
+        $susulan = $this->siswa($d['tahun'], $d['kelasA'], 'Peserta menunggu susulan', '26005', 4);
+        $this->pesertaAsesmen($kelas, $susulan, ['status_susulan' => 'menunggu_jadwal']);
+        $tidakTerdaftar = $this->siswa($d['tahun'], $d['kelasA'], 'Kepesertaan belum terkonfirmasi', '26006', 5);
+        $this->asesmenKelas($d, $d['sts'], 'STS-TERPUSAT', ['alur' => 'terpusat']);
+        $filter = [
+            'tahun_pelajaran_id' => $d['tahun']->id, 'kelas_id' => $d['kelasA']->id, 'semester' => 'ganjil',
+            'guru_mata_pelajaran_id' => $d['mapelA']->id,
+        ];
+        $url = route('input-nilai.kolektif', $filter + ['komponen' => [$komponen->id, $d['sts']->id, $d['formatif']->id]]);
+
+        $respons = $this->actingAs($d['guru'])->get($url)->assertOk()
+            ->assertViewHas('alasanPilih', fn ($map) => $map->get($komponen->id) === null && $map->get($d['sts']->id) === 'Dikelola melalui CBT')
+            ->assertViewHas('komponenDipilih', fn ($items) => $items->contains('id', $komponen->id) && ! $items->contains('id', $d['sts']->id))
+            ->assertSee('data-asesmen-kelas="'.$kelas->ujian_cbt_id.'"', false)
+            ->assertSee('data-bulk-manual-reason', false)->assertSeeText('96,00')
+            ->assertSeeText('Hasil CBT')->assertSeeText('Belum masuk nilai CBT')->assertSeeText('CBT atau susulan aktif');
+        $sel = $respons->viewData('selAsesmenKelas')->get($komponen->id)['per_siswa'];
+        $this->assertNull($sel->get($d['siswa']->id)['alasan']);
+        $this->assertSame('Belum terkonfirmasi', $sel->get($tidakTerdaftar->id)['status']);
+        $respons->assertDontSee('data-komponen="'.$komponen->id.'" data-siswa="'.$sudahCbt->id.'"', false)
+            ->assertDontSee('data-komponen="'.$komponen->id.'" data-siswa="'.$selesai->id.'"', false);
+        $this->capture('kolektif-asesmen-cbt', $respons->getContent());
+        $this->capture('kolektif-asesmen-pilih', $this->get(route('input-nilai.kolektif', $filter))->assertOk()->getContent());
+    }
+
+    public function test_kolektif_asesmen_kelas_cbt_menyimpan_nilai_manual_dan_formatif_dalam_satu_batch(): void
+    {
+        $d = $this->data();
+        $komponenA = $this->komponen($d['mapelA'], 'sumatif', 'Sumatif CBT A');
+        $komponenB = $this->komponen($d['mapelA'], 'sumatif', 'Sumatif CBT B');
+        $kelasA = $this->asesmenKelas($d, $komponenA, 'ASESMEN-A');
+        $kelasB = $this->asesmenKelas($d, $komponenB, 'ASESMEN-B');
+        $siswaKedua = $this->siswa($d['tahun'], $d['kelasA'], 'Peserta ujian manual', '26003', 2);
+        $pesertaA = $this->pesertaAsesmen($kelasA, $d['siswa']);
+        $pesertaB = $this->pesertaAsesmen($kelasB, $siswaKedua);
+        $publikasi = $d['mapelA']->publikasiNilaiSiswa()->create(['semester' => 'ganjil', 'dipublikasikan' => true, 'dipublikasikan_pada' => now()]);
+        $selA = $this->selUjianManual($komponenA, $pesertaA, $d['siswa'], '0');
+        $selB = $this->selUjianManual($komponenB, $pesertaB, $siswaKedua, '87,50');
+
+        $this->actingAs($d['guru']);
+        $this->simpanKolektif($d, [$selA, $selB, $this->sel($d['formatif'], $d['siswa'], '90', '80.00')])
+            ->assertOk()->assertJsonPath('jumlah', 3)->assertJsonPath('kembali_draf', true);
+        $this->assertFalse($publikasi->fresh()->dipublikasikan);
+        foreach ([[$komponenA, $pesertaA, $d['siswa'], '0.00'], [$komponenB, $pesertaB, $siswaKedua, '87.50']] as [$komponen, $peserta, $siswa, $nilai]) {
+            $this->assertSame($nilai, $komponen->nilaiSiswa()->where('siswa_id', $siswa->id)->firstOrFail()->nilai);
+            $this->assertDatabaseHas('riwayat_nilai_pengganti_cbt', [
+                'komponen_nilai_id' => $komponen->id, 'peserta_ujian_cbt_id' => $peserta->id, 'siswa_id' => $siswa->id,
+                'dicatat_oleh_pengguna_id' => $d['guru']->id, 'nilai_sesudah' => $nilai, 'alasan' => $selA['alasan_ujian_manual'],
+            ]);
+        }
+        $put = [...$selA, 'nilai_awal' => '0.00', 'alasan_ujian_manual_awal' => $selA['alasan_ujian_manual']];
+        $this->simpanKolektif($d, [$put])->assertOk()->assertJsonPath('jumlah', 0);
+        $this->simpanKolektif($d, [[...$put, 'alasan_ujian_manual' => 'Nilai dari lembar ujian di kelas.']])->assertOk()->assertJsonPath('jumlah', 1);
+        $this->simpanKolektif($d, [[...$put, 'nilai' => '70']])->assertUnprocessable()->assertJsonValidationErrors('sel.0');
+        $this->assertDatabaseCount('riwayat_nilai_pengganti_cbt', 3);
+    }
+
+    public function test_asesmen_kelas_cbt_menolak_batch_jika_acuan_atau_status_siswa_belum_memenuhi_syarat(): void
+    {
+        $d = $this->data();
+        $komponen = $this->komponen($d['mapelA'], 'sumatif', 'TO TKA');
+        $kelas = $this->asesmenKelas($d, $komponen, 'TKA');
+        $peserta = $this->pesertaAsesmen($kelas, $d['siswa']);
+        $sel = $this->selUjianManual($komponen, $peserta, $d['siswa'], '80');
+        $normal = $this->sel($d['formatif'], $d['siswa'], '88', '80.00');
+        $this->actingAs($d['guru']);
+        $tolak = fn () => $this->simpanKolektif($d, [$normal, $sel])->assertUnprocessable()->assertJsonValidationErrors('sel.1');
+
+        $this->simpanKolektif($d, [$normal, [...$sel, 'alasan_ujian_manual' => '']])
+            ->assertUnprocessable()->assertJsonValidationErrors('sel.1');
+        $this->simpanKolektif($d, [$normal, [...$sel, 'asesmen_kelas_id' => $kelas->ujian_cbt_id + 100]])
+            ->assertUnprocessable()->assertJsonValidationErrors('sel.1');
+
+        $kelas->ujianCbt->update(['tanggal_selesai' => now()->addMinute()]);
+        $tolak();
+        $kelas->ujianCbt->update(['tanggal_selesai' => now()->subMinute()]);
+        $peserta->update(['waktu_mulai' => now()->subHour()]);
+        $tolak();
+        $peserta->update(['waktu_mulai' => null, 'status_susulan' => 'dijadwalkan']);
+        $tolak();
+        $peserta->update(['status_susulan' => null]);
+        $duplikat = $this->asesmenKelas($d, $komponen, 'TKA-2');
+        $tolak();
+        $this->get(route('input-nilai.kolektif', [
+            'kelas_id' => $d['kelasA']->id, 'semester' => 'ganjil',
+            'guru_mata_pelajaran_id' => $d['mapelA']->id, 'komponen' => [$komponen->id],
+        ]))->assertOk()->assertSeeText('Acuan ganda')->assertDontSee('data-bulk-manual-reason', false);
+        $duplikat->ujianCbt->delete();
+        $kelas->update(['komponen_nilai_id' => null]);
+        $tolak();
+        $this->assertDatabaseCount('riwayat_nilai_pengganti_cbt', 0);
+        $this->assertDatabaseCount('nilai_siswa', 1);
+        $this->assertSame('80.00', $d['formatif']->nilaiSiswa()->firstOrFail()->nilai);
+    }
+
+    public function test_per_komponen_asesmen_kelas_cbt_melindungi_nilai_dan_aplikasi_mobile_tetap_hanya_baca(): void
+    {
+        $d = $this->data();
+        $komponen = $this->komponen($d['mapelA'], 'sumatif', 'Asesmen Persamaan Kuadrat');
+        $kelas = $this->asesmenKelas($d, $komponen, 'KUADRAT');
+        $peserta = $this->pesertaAsesmen($kelas, $d['siswa']);
+        $query = ['komponen_nilai_id' => $komponen->id];
+        $siswaId = $d['siswa']->id;
+        $masukan = [...$query, 'asesmen_kelas_id' => $kelas->ujian_cbt_id, 'nilai' => [$siswaId => '82,50'], 'catatan' => [$siswaId => 'Ujian tertulis.']];
+        $this->actingAs($d['guru'])->withToken($d['guru']->createToken('Android uji', ['mobile'])->plainTextToken);
+        $this->getJson(route('api.v1.input-nilai.index', $query))->assertOk()
+            ->assertJsonPath('data.hak_akses.dapat_input_nilai_pengganti', false)
+            ->assertJsonPath('data.siswa.0.dapat_input_nilai', false);
+        $this->postJson(route('api.v1.input-nilai.store'), $masukan)
+            ->assertUnprocessable()->assertJsonValidationErrors('komponen_nilai_id');
+        $this->get(route('input-nilai.index', $query))->assertOk()->assertSeeText('Simpan nilai ujian manual')
+            ->assertSee('name="asesmen_kelas_id" value="'.$kelas->ujian_cbt_id.'"', false);
+        $this->post(route('input-nilai.store'), $masukan)->assertSessionHasNoErrors();
+        $this->assertSame('82.50', $komponen->nilaiSiswa()->firstOrFail()->nilai);
+
+        $peserta->update(['status' => 'selesai']);
+        $this->get(route('input-nilai.index', $query))->assertOk()->assertDontSee('name="nilai['.$siswaId.']"', false);
+        $this->post(route('input-nilai.store'), [...$masukan, 'nilai' => [$siswaId => '91']])->assertSessionHasErrors('nilai.'.$siswaId);
+        $this->assertSame('82.50', $komponen->nilaiSiswa()->firstOrFail()->nilai);
+        $this->assertDatabaseCount('riwayat_nilai_pengganti_cbt', 1);
+    }
+
+    public function test_menerapkan_nilai_asesmen_kelas_cbt_tidak_menimpa_nilai_ujian_manual(): void
+    {
+        $d = $this->data();
+        $komponen = $this->komponen($d['mapelA'], 'sumatif', 'Sumatif CBT Geometri');
+        $kelas = $this->asesmenKelas($d, $komponen, 'GEOMETRI');
+        $manual = $this->pesertaAsesmen($kelas, $d['siswa']);
+        $siswaCbt = $this->siswa($d['tahun'], $d['kelasA'], 'Peserta CBT', '26004', 2);
+        $pesertaCbt = $this->pesertaAsesmen($kelas, $siswaCbt, ['status' => 'selesai']);
+        $this->actingAs($d['guru']);
+        $this->simpanKolektif($d, [$this->selUjianManual($komponen, $manual, $d['siswa'], '80')])->assertOk();
+        $ujian = $kelas->ujianCbt;
+        $soal = SoalCbt::create([
+            'tahun_pelajaran_id' => $d['tahun']->id, 'mata_pelajaran_id' => $ujian->mata_pelajaran_id,
+            'tingkat' => 8, 'kode' => 'SOAL-GEOMETRI', 'jenis_soal' => 'pilihan_ganda', 'pertanyaan' => '1 + 1 = ?',
+            'opsi' => ['pilihan' => ['A' => '2', 'B' => '3']], 'kunci_jawaban' => ['jawaban' => 'A'],
+            'skor_maksimal' => 2, 'aktif' => true, 'status' => 'siap',
+        ]);
+        $terpilih = $ujian->soalUjianCbt()->create(['soal_cbt_id' => $soal->id, 'nomor_urut' => 1, 'bobot' => 2]);
+        $manual->update(['status' => 'selesai']);
+        foreach ([$manual, $pesertaCbt] as $peserta) {
+            $peserta->jawabanPesertaUjianCbt()->create([
+                'soal_ujian_cbt_id' => $terpilih->id, 'soal_cbt_id' => $soal->id, 'jawaban' => ['A'],
+            ]);
+        }
+        $hasil = app(TerapkanNilaiCbtService::class)->terapkan($ujian, $d['guru']->id);
+        $this->assertSame(1, $hasil['ringkasan']['diterapkan']);
+        $this->assertSame(1, $hasil['ringkasan']['ujian_manual_dipertahankan']);
+        $this->assertSame('80.00', $komponen->nilaiSiswa()->where('siswa_id', $d['siswa']->id)->firstOrFail()->nilai);
+        $this->assertSame('100.00', $pesertaCbt->fresh()->nilaiSiswa->nilai);
+        $this->assertNull($manual->fresh()->nilai_diterapkan_pada);
     }
 
     public function test_tabel_kolektif_menampilkan_kontrol_layar_penuh_hanya_saat_ada_siswa(): void
@@ -711,6 +880,38 @@ class InputNilaiFilterTest extends TestCase
     {
         return [
             'komponen_nilai_id' => $komponen->id, 'siswa_id' => $siswa->id, 'nilai' => $nilai, 'nilai_awal' => $awal,
+        ];
+    }
+
+    private function asesmenKelas(array $d, KomponenNilai $komponen, string $kode, array $override = []): KelasUjianCbt
+    {
+        $ujian = UjianCbt::create([
+            'jenis_ujian_cbt_id' => JenisUjianCbt::where('kode', 'ASESMEN_KELAS')->value('id'),
+            'tahun_pelajaran_id' => $d['tahun']->id, 'mata_pelajaran_id' => $d['mapelA']->mata_pelajaran_id,
+            'kode' => $kode, 'nama' => $komponen->nama, 'semester' => 'ganjil', 'tingkat' => 8, 'alur' => 'kelas',
+            'tanggal_mulai' => now()->subHours(2), 'tanggal_selesai' => now()->subHour(),
+            'status' => 'terjadwal', 'jumlah_soal' => 1, 'dibuat_oleh_pengguna_id' => $d['guru']->id,
+            ...$override,
+        ]);
+
+        return $ujian->kelasUjianCbt()->create(['kelas_id' => $d['kelasA']->id, 'komponen_nilai_id' => $komponen->id]);
+    }
+
+    private function pesertaAsesmen(KelasUjianCbt $kelas, Siswa $siswa, array $override = []): PesertaUjianCbt
+    {
+        return $kelas->pesertaUjianCbt()->create([
+            'ujian_cbt_id' => $kelas->ujian_cbt_id,
+            'anggota_kelas_id' => AnggotaKelas::where('siswa_id', $siswa->id)->where('kelas_id', $kelas->kelas_id)->value('id'),
+            'nomor_peserta' => 'UJI-'.$siswa->id, 'status' => 'aktif',
+            ...$override,
+        ]);
+    }
+
+    private function selUjianManual(KomponenNilai $komponen, PesertaUjianCbt $peserta, Siswa $siswa, string $nilai): array
+    {
+        return $this->sel($komponen, $siswa, $nilai) + [
+            'asesmen_kelas_id' => $peserta->ujian_cbt_id,
+            'alasan_ujian_manual' => 'Sudah mengikuti ujian tertulis.',
         ];
     }
 

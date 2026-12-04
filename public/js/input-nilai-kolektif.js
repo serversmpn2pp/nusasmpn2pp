@@ -41,8 +41,13 @@
             : text;
     }
 
+    const reasonFor = cell => cell.dataset.asesmenKelas
+        ? cell.closest('td').querySelector('[data-bulk-manual-reason]') : null;
+
     function track(cell) {
-        const changed = canonical(cell.value) !== cell.dataset.nilaiAwal;
+        const reason = reasonFor(cell);
+        const changed = canonical(cell.value) !== cell.dataset.nilaiAwal
+            || (reason && reason.value.trim() !== reason.dataset.catatanAwal.trim());
         if (changed) dirty.add(cell);
         else dirty.delete(cell);
         cell.toggleAttribute('data-changed', changed);
@@ -72,7 +77,8 @@
     }
 
     form.addEventListener('input', event => {
-        const cell = event.target.closest('[data-bulk-cell]');
+        const cell = event.target.closest('[data-bulk-cell]')
+            ?? event.target.closest('[data-bulk-manual-reason]')?.closest('td').querySelector('[data-bulk-cell]');
         if (!cell) return;
         track(cell);
         markError(cell);
@@ -84,8 +90,11 @@
         if (!cell || event.key !== 'Enter' || event.isComposing) return;
         event.preventDefault();
         const row = cell.closest('tr');
-        const next = event.shiftKey ? row.previousElementSibling : row.nextElementSibling;
-        next?.querySelector(`[data-komponen="${cell.dataset.komponen}"]`)?.focus();
+        const direction = event.shiftKey ? 'previousElementSibling' : 'nextElementSibling';
+        for (let next = row[direction]; next; next = next[direction]) {
+            const target = next.querySelector(`[data-komponen="${cell.dataset.komponen}"]`);
+            if (target) { target.focus(); break; }
+        }
     });
     window.addEventListener('beforeunload', event => {
         if (!dirty.size && !saving) return;
@@ -101,9 +110,19 @@
     form.addEventListener('submit', async event => {
         event.preventDefault();
         if (!dirty.size || saving) return;
-        const batch = [...dirty].map(cell => ({ cell, value: cell.value.trim() }));
+        const batch = [...dirty].map(cell => {
+            const reason = reasonFor(cell);
+            return { cell, value: cell.value.trim(), reason, note: reason?.value.trim() };
+        });
         batch.forEach(({ cell }) => markError(cell));
         showError('');
+        const withoutReason = batch.find(({ cell, value, reason, note }) => reason && !note && (value || cell.dataset.nilaiAwal));
+        if (withoutReason) {
+            markError(withoutReason.cell, 'Isi alasan ujian manual untuk siswa ini.');
+            showError('Belum ada nilai disimpan. Periksa sel yang ditandai.');
+            withoutReason.reason.focus();
+            return;
+        }
         saving = true;
         success = '';
         refresh();
@@ -118,11 +137,16 @@
                 body: JSON.stringify({
                     guru_mata_pelajaran_id: form.dataset.penugasan,
                     semester: form.dataset.semester,
-                    perubahan: batch.map(({ cell, value }) => ({
+                    perubahan: batch.map(({ cell, value, reason, note }) => ({
                         komponen_nilai_id: cell.dataset.komponen,
                         siswa_id: cell.dataset.siswa,
                         nilai: value === '' ? null : value,
                         nilai_awal: cell.dataset.nilaiAwal === '' ? null : cell.dataset.nilaiAwal,
+                        ...(reason ? {
+                            asesmen_kelas_id: cell.dataset.asesmenKelas,
+                            alasan_ujian_manual: note || null,
+                            alasan_ujian_manual_awal: reason.dataset.catatanAwal || null,
+                        } : {}),
                     })),
                 }),
             });
@@ -148,10 +172,15 @@
                 first?.focus();
                 return;
             }
-            batch.forEach(({ cell, value }) => {
+            batch.forEach(({ cell, value, reason, note }) => {
                 const saved = canonical(value);
                 if (cell.value.trim() === value) cell.value = numeric ? saved.replace('.', ',') : saved;
                 cell.dataset.nilaiAwal = saved;
+                if (reason) {
+                    const savedNote = saved === '' ? '' : note;
+                    if (reason.value.trim() === note) reason.value = savedNote;
+                    reason.dataset.catatanAwal = savedNote;
+                }
                 track(cell);
             });
             if (payload.jumlah > 0) {

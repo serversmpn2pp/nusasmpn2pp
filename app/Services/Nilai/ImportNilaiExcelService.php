@@ -66,7 +66,7 @@ class ImportNilaiExcelService
 
         $anggota = $this->anggotaAktif($penugasan)->whereIntegerInRaw('id', array_keys($metadata['siswa']))->pluck('siswa_id', 'id');
         $komponen = $penugasan->komponenNilai()->where('semester', $semester)->where('aktif', true)
-            ->whereIntegerInRaw('id', array_column($kolom, 'id'))->withExists('kelasUjianCbt')->get()->keyBy('id');
+            ->whereIntegerInRaw('id', array_column($kolom, 'id'))->withExists(['kelasUjianCbt', 'nilaiRemedialAsesmenKelas'])->get()->keyBy('id');
         $tersimpan = NilaiSiswa::query()->whereIntegerInRaw('komponen_nilai_id', $komponen->keys())
             ->whereIntegerInRaw('siswa_id', $anggota->values())->get()->groupBy('siswa_id')->map(fn ($nilai) => $nilai->keyBy('komponen_nilai_id'));
         $predikat = $cakupan['predikat'];

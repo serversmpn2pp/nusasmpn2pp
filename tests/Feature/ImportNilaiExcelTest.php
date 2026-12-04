@@ -141,6 +141,24 @@ class ImportNilaiExcelTest extends TestCase
         $this->assertNilai($d['formatif'], $d['siswa'][0], 80, 'Catatan guru');
     }
 
+    public function test_nilai_asesmen_kelas_cbt_tetap_tidak_bisa_diimpor_dari_excel(): void
+    {
+        $d = $this->data();
+        $ujian = UjianCbt::create([
+            'jenis_ujian_cbt_id' => JenisUjianCbt::where('kode', 'ASESMEN_KELAS')->value('id'),
+            'tahun_pelajaran_id' => $d['tahun']->id, 'mata_pelajaran_id' => $d['penugasan']->mata_pelajaran_id,
+            'kode' => 'ASESMEN-IMPOR', 'nama' => 'Asesmen Kelas CBT', 'semester' => 'ganjil',
+            'alur' => 'kelas', 'tingkat' => 8, 'status' => 'selesai', 'tanggal_selesai' => now()->subDay(),
+        ]);
+        $ujian->kelasUjianCbt()->create(['kelas_id' => $d['kelas']->id, 'komponen_nilai_id' => $d['sumatif']->id]);
+        $pratinjau = $this->unggah($d, $this->ekspor($d), fn ($doc) => $this->isi($doc, 'E6', '98'))
+            ->assertRedirect()->headers->get('Location');
+        $this->get($pratinjau)->assertOk()->assertSeeText('Dikelola melalui CBT. Nilai tidak dapat diimpor.');
+        $this->post($pratinjau)->assertSessionHasErrors('berkas_excel');
+        $this->assertDatabaseMissing('nilai_siswa', ['komponen_nilai_id' => $d['sumatif']->id, 'nilai' => 98]);
+        $this->assertDatabaseCount('riwayat_nilai_pengganti_cbt', 0);
+    }
+
     public function test_file_lama_tidak_menimpa_nilai_yang_berubah_sebelum_atau_setelah_pratinjau(): void
     {
         $d = $this->data();

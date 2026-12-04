@@ -61,6 +61,9 @@ class InputNilaiMobileService
             : false;
         $bolehInput = $pengguna->memilikiIzin('nilai.input');
         $konteksCbt = $komponenDipilih ? $this->pengganti->konteks($komponenDipilih, $anggotaKelas) : null;
+        if ($konteksCbt['asesmen_kelas'] ?? false) {
+            $konteksCbt = ['alasan' => $konteksCbt['alasan'] ?? 'Nilai ujian manual Asesmen Kelas CBT dicatat melalui web.', 'per_siswa' => collect()];
+        }
         $siswa = $anggotaKelas->map(function (AnggotaKelas $anggota) use ($nilaiTersimpan, $konteksCbt, $bolehInput) {
             $nilai = $nilaiTersimpan->get($anggota->siswa_id);
             $alasan = $konteksCbt === null ? null : $this->pengganti->alasanTerkunci($konteksCbt, $anggota->siswa_id, $nilai);

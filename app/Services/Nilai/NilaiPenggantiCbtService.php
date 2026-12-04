@@ -20,12 +20,37 @@ class NilaiPenggantiCbtService
 
     private const STATUS_ABSEN = ['sakit', 'izin', 'alfa'];
 
+    public function asesmenKelasDapatDitampilkan(KomponenNilai $komponen): bool
+    {
+        $tautan = $komponen->loadMissing('kelasUjianCbt.ujianCbt')->kelasUjianCbt;
+
+        return $komponen->jenis_komponen === 'sumatif' && ! $komponen->dikelola_cbt_terpusat
+            && $tautan->isNotEmpty() && $tautan->every(fn ($item) => $item->ujianCbt?->asesmenKelas());
+    }
+
+    public function acuanAsesmenKelas(KomponenNilai $komponen, bool $kunci = false): ?array
+    {
+        return $this->asesmenKelasDapatDitampilkan($komponen)
+            ? $this->cocokkanAcuanAsesmenKelas($komponen, $komponen->kelasUjianCbt, $kunci) : null;
+    }
+
     public function konteks(KomponenNilai $komponen, Collection $anggotaKelas, bool $kunci = false): ?array
     {
-        $tautan = $komponen->kelasUjianCbt()->with('ujianCbt')->orderBy('id')->get();
+        $tautan = $kunci
+            ? $komponen->kelasUjianCbt()->with('ujianCbt')->orderBy('id')->get()
+            : $komponen->loadMissing('kelasUjianCbt.ujianCbt')->kelasUjianCbt;
         $terkunci = fn (string $alasan) => ['alasan' => $alasan, 'per_siswa' => collect()];
         if (! $tautan->contains(fn ($item) => $item->ujianCbt?->alur === 'terpusat')) {
-            return $komponen->dikelola_cbt_terpusat ? $terkunci(KomponenNilai::CBT_BELUM_TERTAUT) : null;
+            if ($komponen->dikelola_cbt_terpusat) {
+                return $terkunci(KomponenNilai::CBT_BELUM_TERTAUT);
+            }
+
+            if ($tautan->contains(fn ($item) => $item->ujianCbt?->asesmenKelas())) {
+                return $this->konteksAsesmenKelas($komponen, $anggotaKelas, $tautan, $kunci);
+            }
+
+            return $komponen->nilaiRemedialAsesmenKelas()->exists()
+                ? $terkunci('Komponen memiliki remedial Asesmen Kelas CBT aktif. Periksa tautan asesmennya.') : null;
         }
 
         $komponen->loadMissing('guruMataPelajaran.mataPelajaran');
@@ -83,6 +108,95 @@ class NilaiPenggantiCbtService
         })];
     }
 
+    private function cocokkanAcuanAsesmenKelas(KomponenNilai $komponen, Collection $tautan, bool $kunci): array
+    {
+        $terkunci = fn (string $alasan, string $status = 'Hanya baca') => [
+            'alasan' => $alasan, 'status' => $status,
+        ];
+        if ($tautan->count() !== 1) {
+            return $terkunci('Beberapa asesmen memakai komponen ini. Komponen harus memiliki satu acuan asesmen.', 'Acuan ganda');
+        }
+
+        $acuan = $tautan->first();
+        if ($kunci) {
+            // Serialize with score application and schedule changes before checking participants.
+            UjianCbt::query()->whereKey($acuan->ujian_cbt_id)->lockForUpdate()->first();
+            $tautan = $komponen->kelasUjianCbt()->with('ujianCbt')->orderBy('id')->lockForUpdate()->get();
+            if ($tautan->count() !== 1 || $tautan->first()->id !== $acuan->id
+                || $tautan->first()->ujian_cbt_id !== $acuan->ujian_cbt_id) {
+                return $terkunci('Tujuan nilai asesmen berubah. Muat ulang halaman.');
+            }
+            $acuan = $tautan->first();
+        }
+
+        $ujian = $acuan->ujianCbt;
+        $guru = $komponen->loadMissing('guruMataPelajaran.mataPelajaran')->guruMataPelajaran;
+        if (! $guru || ! $ujian?->asesmenKelas() || $komponen->jenis_komponen !== 'sumatif'
+            || ! $guru->mataPelajaran || $guru->mataPelajaran->menggunakanPredikat()
+            || (int) $acuan->kelas_id !== (int) $guru->kelas_id
+            || (int) $ujian->tahun_pelajaran_id !== (int) $guru->tahun_pelajaran_id
+            || (int) $ujian->mata_pelajaran_id !== (int) $guru->mata_pelajaran_id
+            || $ujian->semester !== $komponen->semester) {
+            return $terkunci('Asesmen dan komponen nilai belum sesuai.');
+        }
+        $alasanJadwal = match (true) {
+            ! in_array($ujian->status, ['terjadwal', 'berlangsung', 'selesai'], true) || ! $ujian->tanggal_selesai => 'Jadwal asesmen belum berlaku.',
+            ! $ujian->tanggal_selesai->isPast() => 'Jadwal Asesmen Kelas CBT belum berakhir.',
+            default => null,
+        };
+
+        return ['tautan' => $acuan, 'alasan' => $alasanJadwal];
+    }
+
+    private function konteksAsesmenKelas(KomponenNilai $komponen, Collection $anggotaKelas, Collection $tautan, bool $kunci): array
+    {
+        $konteks = $this->cocokkanAcuanAsesmenKelas($komponen, $tautan, $kunci);
+        if (! isset($konteks['tautan'])) {
+            return $konteks + ['asesmen_kelas' => true, 'per_siswa' => collect()];
+        }
+        $acuan = $konteks['tautan'];
+        $ujian = $acuan->ujianCbt;
+        $guru = $komponen->guruMataPelajaran;
+        $alasanJadwal = $konteks['alasan'];
+
+        $anggota = $anggotaKelas->where('tahun_pelajaran_id', $guru->tahun_pelajaran_id)
+            ->where('kelas_id', $guru->kelas_id)->unique('siswa_id');
+        $peserta = $this->denganBuktiPengerjaan(PesertaUjianCbt::query())
+            ->where(fn ($query) => $query->where('ujian_cbt_id', $ujian->id)
+                ->orWhereHas('nilaiSiswa', fn ($nilai) => $nilai->where('komponen_nilai_id', $komponen->id)))
+            ->whereHas('anggotaKelas', fn ($query) => $query->whereIntegerInRaw('siswa_id', $anggota->pluck('siswa_id')))
+            ->with(['anggotaKelas:id,siswa_id', 'sesiUjianCbt:id,waktu_selesai'])
+            ->orderBy('id')->when($kunci, fn ($query) => $query->lockForUpdate())->get()
+            ->groupBy(fn (PesertaUjianCbt $item) => $item->anggotaKelas->siswa_id);
+
+        $perSiswa = $anggota->mapWithKeys(function ($anggota) use ($acuan, $peserta, $alasanJadwal) {
+            $riwayat = $peserta->get($anggota->siswa_id, collect());
+            $item = $riwayat->first();
+            $alasan = null;
+            $status = 'Ujian manual';
+            if ($riwayat->contains(fn (PesertaUjianCbt $p) => $this->pernahMengerjakan($p) || $p->sesi_ujian_mulai_pada)) {
+                $alasan = 'Siswa sudah mulai mengerjakan CBT. Periksa melalui Hasil Asesmen.';
+                $status = $riwayat->contains(fn (PesertaUjianCbt $p) => $p->nilai_diterapkan_pada || $p->nilai_siswa_id)
+                    ? 'Hasil CBT' : 'Belum masuk nilai CBT';
+            } elseif ($riwayat->count() !== 1 || (int) $item?->kelas_ujian_cbt_id !== (int) $acuan->id
+                || (int) $item?->anggota_kelas_id !== (int) $anggota->id || ! in_array($item->status, ['aktif', 'nonaktif'], true)) {
+                $alasan = 'Kepesertaan siswa pada asesmen belum terkonfirmasi.';
+                $status = 'Belum terkonfirmasi';
+            } elseif ($alasanJadwal !== null) {
+                $alasan = $alasanJadwal;
+                $status = 'Jadwal belum berakhir';
+            } elseif (! in_array($item->status_susulan, [null, PesertaUjianCbt::TANPA_SUSULAN_CBT, 'dibatalkan'], true)
+                || $this->waktuMasihAktif($item)) {
+                $alasan = 'Jadwal, waktu tambahan, atau susulan CBT siswa belum berakhir.';
+                $status = 'CBT atau susulan aktif';
+            }
+
+            return [$anggota->siswa_id => ['alasan' => $alasan, 'status' => $status, 'peserta_id' => $item?->id]];
+        });
+
+        return ['asesmen_kelas' => true, 'ujian_cbt_id' => $ujian->id, 'alasan' => $alasanJadwal, 'per_siswa' => $perSiswa];
+    }
+
     public function alasanTerkunci(array $konteks, int $siswaId, ?NilaiSiswa $nilai = null): ?string
     {
         if (str_starts_with((string) $nilai?->catatan, 'Diterapkan dari CBT ')) {
@@ -91,19 +205,31 @@ class NilaiPenggantiCbtService
         if ($nilai?->nilai_remedial_sts !== null) {
             return 'Batalkan remedial STS aktif sebelum mengubah nilai awal.';
         }
+        if ($nilai?->nilai_remedial_asesmen_kelas !== null) {
+            return 'Nilai CBT asli memiliki remedial aktif. Kelola melalui Remedial Asesmen Kelas.';
+        }
 
         return $konteks['per_siswa']->has($siswaId)
             ? $konteks['per_siswa']->get($siswaId)['alasan']
             : ($konteks['alasan'] ?? self::SISWA_BELUM_TERKONFIRMASI);
     }
 
-    public function simpan(Pengguna $pengguna, KomponenNilai $komponen, array $konteks, array $data): bool
+    public function statusAsesmenKelas(array $konteks, int $siswaId, ?NilaiSiswa $nilai): string
+    {
+        if (str_starts_with((string) $nilai?->catatan, 'Diterapkan dari CBT ')) {
+            return 'Hasil CBT';
+        }
+
+        return $konteks['per_siswa']->get($siswaId)['status'] ?? $konteks['status'] ?? 'Hanya baca';
+    }
+
+    public function simpan(Pengguna $pengguna, KomponenNilai $komponen, array $konteks, array $data, array $lokasiSel = []): int
     {
         if (filled($data['predikat'] ?? [])) {
             throw ValidationException::withMessages(['komponen_nilai_id' => 'Komponen CBT hanya menerima nilai angka.']);
         }
 
-        $berubah = false;
+        $jumlah = 0;
         $catatan = $data['catatan'] ?? [];
         if (array_diff_key($catatan, $data['nilai'] ?? []) !== []) {
             throw ValidationException::withMessages(['nilai' => 'Kirim nilai dan alasannya untuk siswa yang sama.']);
@@ -114,9 +240,11 @@ class NilaiPenggantiCbtService
             }
             $lama = NilaiSiswa::query()->where('komponen_nilai_id', $komponen->id)
                 ->where('siswa_id', $siswaId)->lockForUpdate()->first();
+            $lokasiNilai = $lokasiSel[$siswaId] ?? "nilai.$siswaId";
+            $lokasiCatatan = $lokasiSel[$siswaId] ?? "catatan.$siswaId";
             $alasanTerkunci = $this->alasanTerkunci($konteks, $siswaId, $lama);
             if ($alasanTerkunci !== null) {
-                throw ValidationException::withMessages(["nilai.$siswaId" => $alasanTerkunci]);
+                throw ValidationException::withMessages([$lokasiNilai => $alasanTerkunci]);
             }
 
             $nilai = $masukan === null || $masukan === '' ? null : round((float) $masukan, 2);
@@ -129,11 +257,13 @@ class NilaiPenggantiCbtService
             }
 
             if ($nilai === null && $nilaiLama === null) {
-                throw ValidationException::withMessages(["nilai.$siswaId" => 'Isi nilai pengganti untuk menyimpan alasan.']);
+                throw ValidationException::withMessages([$lokasiNilai => 'Isi nilai untuk menyimpan alasan.']);
             }
 
             if ($alasan === '') {
-                throw ValidationException::withMessages(["catatan.$siswaId" => 'Isi alasan untuk perubahan nilai pengganti.']);
+                $pesan = ($konteks['asesmen_kelas'] ?? false)
+                    ? 'Isi alasan ujian manual untuk siswa ini.' : 'Isi alasan untuk perubahan nilai pengganti.';
+                throw ValidationException::withMessages([$lokasiCatatan => $pesan]);
             }
 
             if ($nilai === null) {
@@ -155,10 +285,10 @@ class NilaiPenggantiCbtService
                 'alasan' => $alasan,
                 'created_at' => now(),
             ]);
-            $berubah = true;
+            $jumlah++;
         }
 
-        return $berubah;
+        return $jumlah;
     }
 
     public function denganBuktiPengerjaan(Builder $peserta): Builder

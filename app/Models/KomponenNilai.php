@@ -62,6 +62,11 @@ class KomponenNilai extends Model
         return $this->hasMany(NilaiSiswa::class);
     }
 
+    public function nilaiRemedialAsesmenKelas(): HasMany
+    {
+        return $this->nilaiSiswa()->whereNotNull('nilai_remedial_asesmen_kelas');
+    }
+
     public function kelasUjianCbt(): HasMany
     {
         return $this->hasMany(KelasUjianCbt::class);

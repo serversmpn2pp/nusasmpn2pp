@@ -127,19 +127,23 @@
                         <legend class="sr-only">Komponen untuk tabel nilai</legend>
                         @foreach ($daftarKomponen as $komponen)
                             @php
-                                $terkunci = $alasanTerkunci->get($komponen->id);
+                                $terkunci = $alasanPilih->get($komponen->id);
                             @endphp
                             <label class="bulk-grade-option">
                                 <input type="checkbox" name="komponen[]" value="{{ $komponen->id }}"
                                     @checked($komponenDipilih->contains('id', $komponen->id)) @disabled($terkunci)>
                                 <span><strong>{{ $komponen->nama }}</strong><small>{{ $komponen->labelJenis() }}{{ $komponen->tanggal_penilaian ? ' - '.$komponen->tanggal_penilaian->format('d-m-Y') : '' }}</small>
-                                    @if ($terkunci)<small class="bulk-grade-locked"><i data-lucide="lock" aria-hidden="true"></i> {{ $terkunci }}</small>@endif
+                                    @if ($terkunci)
+                                        <small class="bulk-grade-locked"><i data-lucide="lock" aria-hidden="true"></i> {{ $terkunci }}</small>
+                                    @elseif ($komponenAsesmenKelas->has($komponen->id))
+                                        <small class="bulk-grade-locked"><i data-lucide="clipboard-check" aria-hidden="true"></i> Asesmen Kelas CBT</small>
+                                    @endif
                                 </span>
                             </label>
                         @endforeach
                     </fieldset>
                     <div class="bulk-grade-picker-end">
-                        <button type="submit" class="button button-primary" @disabled($alasanTerkunci->every(fn ($alasan) => $alasan !== null))>
+                        <button type="submit" class="button button-primary" @disabled($alasanPilih->every(fn ($alasan) => $alasan !== null))>
                             <i data-lucide="table-2" aria-hidden="true"></i> Buka tabel nilai
                         </button>
                     </div>
@@ -176,7 +180,15 @@
                             <thead><tr>
                                 <th scope="col">Siswa</th>
                                 @foreach ($komponenDipilih as $komponen)
-                                    <th scope="col">{{ $komponen->nama }}<small>{{ $komponen->labelJenis() }}</small></th>
+                                    <th scope="col">
+                                        {{ $komponen->nama }}<small>{{ $komponenAsesmenKelas->has($komponen->id) ? 'Asesmen Kelas CBT' : $komponen->labelJenis() }}</small>
+                                        @if ($komponenAsesmenKelas->has($komponen->id))
+                                            <a href="{{ route('input-nilai.remedial-asesmen-kelas.index', $komponen) }}" class="bulk-grade-remedial"
+                                                title="Catat remedial kolektif" aria-label="Catat remedial kolektif: {{ $komponen->nama }}">
+                                                <i data-lucide="clipboard-pen-line" aria-hidden="true"></i><span>Remedial</span>
+                                            </a>
+                                        @endif
+                                    </th>
                                 @endforeach
                             </tr></thead>
                             <tbody>
@@ -192,9 +204,24 @@
                                                 $nilaiAwal = $predikat ? $nilaiTersimpan?->predikat : $nilaiTersimpan?->nilai;
                                                 $label = ($predikat ? 'Predikat ' : 'Nilai ').($anggotaKelas->siswa?->nama_lengkap ?? '-').', '.$komponen->nama;
                                                 $idError = 'bulk-error-'.$komponen->id.'-'.$siswaId;
+                                                $asesmen = $selAsesmenKelas->get($komponen->id);
+                                                $statusAsesmen = ($asesmen['per_siswa'] ?? null)?->get($siswaId);
+                                                $alasanKunci = $statusAsesmen['alasan'] ?? null;
+                                                $nilaiDipakai = $predikat ? $nilaiAwal : $nilaiTersimpan?->nilaiAkademik();
                                             @endphp
                                             <td>
-                                                @if ($predikat)
+                                                @if ($alasanKunci !== null)
+                                                    <div class="bulk-grade-readonly" title="{{ $alasanKunci }}">
+                                                        <strong>{{ $nilaiDipakai === null ? '-' : ($predikat ? $nilaiDipakai : str_replace('.', ',', $nilaiDipakai)) }}</strong>
+                                                        <small class="bulk-grade-source">
+                                                            <i data-lucide="lock" aria-hidden="true"></i><span>{{ $statusAsesmen['status'] }}</span>
+                                                            <span class="sr-only">{{ $alasanKunci }}</span>
+                                                        </small>
+                                                        @if ($nilaiTersimpan?->nilai_remedial_asesmen_kelas !== null)
+                                                            <small>Awal {{ str_replace('.', ',', $nilaiAwal ?? '-') }} &middot; Remedial {{ str_replace('.', ',', $nilaiTersimpan->nilai_remedial_asesmen_kelas) }}</small>
+                                                        @endif
+                                                    </div>
+                                                @elseif ($predikat)
                                                     <select class="select" aria-label="{{ $label }}" aria-describedby="{{ $idError }}"
                                                         data-bulk-cell data-komponen="{{ $komponen->id }}" data-siswa="{{ $siswaId }}" data-nilai-awal="{{ $nilaiAwal }}">
                                                         <option value="">-</option>
@@ -206,7 +233,17 @@
                                                     <input class="input" type="text" inputmode="decimal" maxlength="16" autocomplete="off"
                                                         aria-label="{{ $label }}" aria-describedby="{{ $idError }}"
                                                         value="{{ $nilaiAwal === null ? '' : str_replace('.', ',', $nilaiAwal) }}"
-                                                        data-bulk-cell data-komponen="{{ $komponen->id }}" data-siswa="{{ $siswaId }}" data-nilai-awal="{{ $nilaiAwal }}">
+                                                        data-bulk-cell data-komponen="{{ $komponen->id }}" data-siswa="{{ $siswaId }}" data-nilai-awal="{{ $nilaiAwal }}"
+                                                        @if ($asesmen) data-asesmen-kelas="{{ $asesmen['ujian_cbt_id'] }}" @endif>
+                                                    @if ($asesmen)
+                                                        <small class="bulk-grade-source bulk-grade-source-manual">
+                                                            <i data-lucide="pen-line" aria-hidden="true"></i><span>Ujian manual</span>
+                                                        </small>
+                                                        <input class="input bulk-grade-reason" type="text" maxlength="255" autocomplete="off"
+                                                            aria-label="Alasan ujian manual: {{ $label }}" aria-describedby="{{ $idError }}"
+                                                            placeholder="Alasan" value="{{ $nilaiTersimpan?->catatan }}"
+                                                            data-bulk-manual-reason data-catatan-awal="{{ $nilaiTersimpan?->catatan }}">
+                                                    @endif
                                                 @endif
                                                 <p id="{{ $idError }}" class="error-text bulk-grade-cell-error" hidden></p>
                                             </td>

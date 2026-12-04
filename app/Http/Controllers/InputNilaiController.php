@@ -149,7 +149,7 @@ class InputNilaiController extends Controller
             'nilai' => $this->inputNilai->normalisasiNilaiMasukan($request->input('nilai')),
         ]);
         $data = $request->validate(
-            $this->inputNilai->aturanValidasi($komponenDipilih),
+            $this->inputNilai->aturanValidasi($komponenDipilih) + ['asesmen_kelas_id' => ['sometimes', 'required', 'integer', 'min:1']],
             $this->inputNilai->pesanValidasi(),
         );
         $sebelumnyaFinalSts = $komponenDipilih->sts_manual_difinalisasi_pada !== null;

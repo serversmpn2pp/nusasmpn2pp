@@ -10,6 +10,7 @@ const output = resolve('storage/logs/input-nilai-audit');
 await mkdir(output,{recursive:true});
 try {
     const page = await browser.newPage(), errors = [], submissions = [];
+    let asesmenKelas = false;
     page.on('pageerror', error => errors.push(error.message));
     await page.route('**/*', async route => {
         const request = route.request(), url = new URL(request.url());
@@ -24,7 +25,10 @@ try {
         }
         if (url.pathname === '/input-nilai/kolektif' && request.method() === 'GET') {
             submissions.push({method:request.method(),params:url.searchParams});
-            name = 'kolektif';
+            name = asesmenKelas ? 'kolektif-asesmen-cbt' : 'kolektif';
+        }
+        if (url.pathname === '/input-nilai/kolektif' && request.method() === 'POST' && asesmenKelas) {
+            return route.fulfill({json:{jumlah:2,kembali_draf:false,message:'2 nilai disimpan sebagai draf.'}});
         }
         if (url.pathname === '/input-nilai/kolektif/urutan' && request.method() === 'POST') {
             return route.fulfill({status:302,headers:{location:'/audit/urutan-komponen-tersimpan'}});
@@ -44,6 +48,12 @@ try {
         if (/^\/input-nilai\/\d+\/sts-manual$/.test(url.pathname)) {
             submissions.push({method:request.method(),body:request.postData()});
             name = 'manual-final';
+        }
+        if (/^\/input-nilai\/\d+\/remedial-asesmen-kelas$/.test(url.pathname)) {
+            if (request.method() === 'POST') {
+                return route.fulfill({status:302,headers:{location:'/audit/remedial-asesmen-kelas-tersimpan'}});
+            }
+            name = 'remedial-asesmen-kelas';
         }
         if (/^\/input-nilai\/\d+\/remedial-sts(?:\/(?:\d+|kolektif))?$/.test(url.pathname)) {
             if (request.method() === 'POST') {
@@ -451,6 +461,87 @@ try {
         assert.equal(await page.locator('#bulk-urut-tanggal').inputValue(),'tersimpan');
     }
 
+    asesmenKelas = true;
+    for (const [width,height] of [[390,844],[1366,900]]) {
+        await page.setViewportSize({width,height});
+        await page.goto('http://localhost/audit/kolektif-asesmen-pilih');
+        const asesmen = page.getByRole('checkbox',{name:/Sumatif Bangun Ruang Sisi Lengkung/});
+        const formatif = page.getByRole('checkbox',{name:/Bilangan Biner/});
+        assert.ok(await asesmen.isEnabled());
+        assert.ok(await page.getByRole('checkbox',{name:/Sumatif Tengah Semester/}).isDisabled());
+        await asesmen.check();
+        await formatif.check();
+        const dipilih = await asesmen.inputValue();
+        const navigasi = page.waitForRequest(req => req.method() === 'GET' && new URL(req.url()).pathname === '/input-nilai/kolektif');
+        await page.getByRole('button',{name:'Buka tabel nilai',exact:true}).click();
+        assert.ok(new URL((await navigasi).url()).searchParams.getAll('komponen[]').includes(dipilih));
+        const nilai = page.locator('[data-bulk-cell][data-asesmen-kelas]');
+        const alasan = page.getByRole('textbox',{name:/Alasan ujian manual/});
+        const simpan = page.getByRole('button',{name:'Simpan semua sebagai draf',exact:true});
+        await nilai.waitFor({state:'visible'});
+        assert.equal(await nilai.count(),1);
+        assert.ok(await page.getByText('Belum masuk nilai CBT',{exact:true}).isVisible());
+        assert.ok(await page.getByText('CBT atau susulan aktif',{exact:true}).isVisible());
+        await nilai.fill('0');
+        await simpan.click();
+        assert.equal(await page.evaluate(() => document.activeElement.hasAttribute('data-bulk-manual-reason')),true);
+        await alasan.fill('Sudah mengerjakan ujian tertulis.');
+        await page.locator('[data-bulk-cell]:not([data-asesmen-kelas])').first().fill('88');
+        const pulse = page.waitForRequest(req => req.method() === 'POST' && new URL(req.url()).pathname === '/input-nilai/kolektif');
+        await simpan.click();
+        const {perubahan} = (await pulse).postDataJSON();
+        assert.equal(perubahan.length,2);
+        const selManual = perubahan.find(sel => sel.komponen_nilai_id === dipilih);
+        assert.equal(selManual.nilai,'0');
+        assert.equal(selManual.asesmen_kelas_id,await nilai.getAttribute('data-asesmen-kelas'));
+        assert.equal(selManual.alasan_ujian_manual,'Sudah mengerjakan ujian tertulis.');
+        await page.getByText('2 nilai disimpan sebagai draf.',{exact:true}).waitFor();
+        assert.equal(await nilai.inputValue(),'0,00');
+        assert.ok(await simpan.isDisabled());
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+        const terpotong = await page.locator('.bulk-grade-source span:not(.sr-only)').evaluateAll(
+            els => els.filter(el => el.scrollWidth > el.clientWidth + 1).map(el => el.textContent.trim()),
+        );
+        assert.deepEqual(terpotong,[],`Status Asesmen Kelas terpotong pada ${width}px`);
+        await nilai.scrollIntoViewIfNeeded();
+        await page.screenshot({path:`${output}/kolektif-asesmen-cbt-${width}.png`});
+    }
+
+    for (const [width,height] of [[390,844],[1366,900]]) {
+        await page.setViewportSize({width,height});
+        await page.goto('http://localhost/audit/kolektif-asesmen-cbt');
+        await page.getByRole('link',{name:/^Catat remedial kolektif:/}).click();
+        const judul = page.getByRole('heading',{name:'Remedial Asesmen Kelas CBT',exact:true});
+        assert.ok(await judul.isVisible());
+        const alya = page.getByRole('textbox',{name:'Nilai remedial Alya Contoh'});
+        const bima = page.getByRole('textbox',{name:'Nilai remedial Bima Contoh'});
+        const simpan = page.getByRole('button',{name:'Simpan kolektif',exact:true});
+        assert.ok(await simpan.isDisabled());
+        assert.equal(await page.locator('[data-remedial-kolektif-nilai]').count(),2);
+        assert.ok(await page.getByText('Nilai ini belum terverifikasi sebagai hasil CBT asesmen ini.',{exact:true}).isVisible());
+        await alya.fill('82,25');
+        await alya.press('Enter');
+        assert.ok(await bima.evaluate(el => el === document.activeElement));
+        await bima.fill('60');
+        assert.equal(await page.getByRole('row').filter({hasText:'Alya Contoh'}).locator('output').textContent(),'82,25');
+        assert.equal(await page.getByRole('row').filter({hasText:'Bima Contoh'}).locator('output').textContent(),'84,00');
+        await page.getByRole('textbox',{name:'Alasan bersama'}).fill('Remedial tertulis di kelas.');
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),`Remedial kelas meluap pada ${width}px`);
+        const clipped = await page.locator('.remedial-table td, .remedial-batch-fields label').evaluateAll(
+            els => els.filter(el => el.scrollWidth > el.clientWidth + 2).map(el => el.textContent.trim()),
+        );
+        assert.deepEqual(clipped,[],`Teks remedial kelas terpotong pada ${width}px`);
+        await judul.scrollIntoViewIfNeeded();
+        await page.screenshot({path:`${output}/remedial-asesmen-kelas-${width}.png`});
+        const pulse = page.waitForRequest(req => req.method() === 'POST' && /\/remedial-asesmen-kelas$/.test(new URL(req.url()).pathname));
+        await simpan.click();
+        const body = new URLSearchParams((await pulse).postData());
+        assert.deepEqual([...body].filter(([key]) => key.endsWith('[nilai_remedial]')).map(([,value]) => value),['82,25','60']);
+        await page.waitForURL('**/audit/remedial-asesmen-kelas-tersimpan');
+        assert.ok(await page.getByText(/Remedial dicatat untuk 2 siswa/).isVisible());
+        assert.ok(await page.getByRole('link',{name:'Riwayat remedial Alya Contoh'}).isVisible());
+    }
+
     assert.deepEqual(errors,[]);
-    console.log(JSON.stringify({result:'passed',widths:sizes.map(([width]) => width),pages:28,checks:['filters','direct-component','empty-state','no-overflow','horizontal-overview','full-width-table','no-table-horizontal-scroll','32-students','predikat-input','dependent-year-class','date-sort','collective-date-sort','component-creation','unsaved-cancel','unsaved-confirm','save-filters','decimal-input','publication-guard','sts-manual-dirty-guard','sts-manual-confirmation','sts-manual-submit','excel-upload','excel-preview','excel-confirmation','sts-remedial-preview','sts-remedial-submit','sts-remedial-kolektif','sts-remedial-sumber','sts-remedial-verifikasi','component-order-arrows','component-order-drag','component-order-guide','component-order-save']}));
+    console.log(JSON.stringify({result:'passed',widths:sizes.map(([width]) => width),pages:32,checks:['filters','direct-component','empty-state','no-overflow','horizontal-overview','full-width-table','no-table-horizontal-scroll','32-students','predikat-input','dependent-year-class','date-sort','collective-date-sort','component-creation','unsaved-cancel','unsaved-confirm','save-filters','decimal-input','publication-guard','sts-manual-dirty-guard','sts-manual-confirmation','sts-manual-submit','excel-upload','excel-preview','excel-confirmation','sts-remedial-preview','sts-remedial-submit','sts-remedial-kolektif','sts-remedial-sumber','sts-remedial-verifikasi','component-order-arrows','component-order-drag','component-order-guide','component-order-save','class-cbt-checkbox','class-cbt-locked-rows','class-cbt-manual-save','class-cbt-remedial-preview','class-cbt-remedial-batch-submit']}));
 } finally { await browser.close(); }
