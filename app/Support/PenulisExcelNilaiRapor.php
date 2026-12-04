@@ -24,13 +24,9 @@ class PenulisExcelNilaiRapor
         $bobot = collect($jenis)->map(fn ($label, $kode) => $predikat || ! $skema ? null : $skema->{'bobot_'.$kode} / 100);
         $bobotValid = $bobot->every(fn ($nilai) => $nilai !== null && $nilai >= 0) && round($bobot->sum(), 10) === 1.0;
 
-        $komponenUrut = $laporan['komponenNilai']->sortBy(fn ($item) => [
-            $item->tanggal_penilaian === null,
-            $item->tanggal_penilaian?->toDateString(),
-            $item->nama,
-            $item->id,
-        ]);
-        $komponen = collect(array_keys($jenis))->flatMap(fn ($kode) => $komponenUrut->where('jenis_komponen', $kode))->values();
+        $komponenAsal = $laporan['komponenNilai'];
+        $komponen = UrutanKolomNilai::susun($komponenAsal, terbaru: UrutanKolomNilai::tersimpan($komponenAsal))
+            ->whereIn('jenis_komponen', array_keys($jenis))->values();
         if ($komponen->count() > 16379) {
             throw new RuntimeException('Jumlah komponen melebihi batas kolom Excel.');
         }

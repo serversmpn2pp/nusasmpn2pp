@@ -104,9 +104,9 @@ class KomponenNilaiService
 
         DB::transaction(function () use ($komponen, $data) {
             $this->kunciPenugasan([$komponen->guru_mata_pelajaran_id, $data['guru_mata_pelajaran_id']]);
-            if (((int) $komponen->guru_mata_pelajaran_id !== (int) $data['guru_mata_pelajaran_id']
-                || $komponen->semester !== $data['semester'] || $komponen->jenis_komponen !== $data['jenis_komponen'])
-                && KomponenNilai::query()->lockForUpdate()->findOrFail($komponen->id)
+            $cakupanBerubah = (int) $komponen->guru_mata_pelajaran_id !== (int) $data['guru_mata_pelajaran_id']
+                || $komponen->semester !== $data['semester'] || $komponen->jenis_komponen !== $data['jenis_komponen'];
+            if ($cakupanBerubah && KomponenNilai::query()->lockForUpdate()->findOrFail($komponen->id)
                     ->nilaiSiswa()->whereNotNull('nilai_remedial_sts')->exists()) {
                 throw ValidationException::withMessages(['jenis_komponen' => 'Penugasan, semester, dan jenis tidak dapat diubah selama komponen memiliki remedial STS aktif.']);
             }
@@ -117,7 +117,11 @@ class KomponenNilaiService
                 'guru_mata_pelajaran_id' => (int) $komponen->guru_mata_pelajaran_id,
                 'semester' => $komponen->semester,
             ];
-            $komponen->update($data);
+            $komponen->fill($data);
+            if ($cakupanBerubah) {
+                $komponen->forceFill(['urutan_kolom' => null]);
+            }
+            $komponen->save();
             if ($komponen->wasChanged(array_keys($data))) {
                 $komponen->batalkanFinalisasiStsManual();
             }

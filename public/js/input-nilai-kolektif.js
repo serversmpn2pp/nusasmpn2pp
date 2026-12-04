@@ -4,8 +4,10 @@
         const name = event.target.name;
         if (name === 'tahun_pelajaran_id') context.elements.kelas_id.value = '';
         if (name === 'tahun_pelajaran_id' || name === 'kelas_id') context.elements.guru_mata_pelajaran_id.value = '';
-        context.querySelectorAll('[data-bulk-selected]').forEach(input => { input.disabled = name !== 'urut_tanggal'; });
+        const lewati = name === 'urut_tanggal' ? [] : [...context.querySelectorAll('[data-bulk-selected]'), context.elements.urut_tanggal];
+        lewati.forEach(input => { input.disabled = true; });
         context.requestSubmit();
+        lewati.forEach(input => { input.disabled = false; });
     });
 
     const form = document.querySelector('[data-bulk-form]');
@@ -48,6 +50,7 @@
 
     function refresh() {
         save.disabled = saving || dirty.size === 0;
+        form.toggleAttribute('data-bulk-values-pending', saving || dirty.size > 0);
         status.textContent = [
             saving ? 'Menyimpan...' : success,
             dirty.size ? `${dirty.size} nilai belum disimpan.` : '',

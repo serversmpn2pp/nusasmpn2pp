@@ -1,0 +1,28 @@
+PANDUAN GURU NUSA
+ATUR URUTAN KOMPONEN NILAI
+
+1. Buka Input Nilai, lalu pilih Beberapa komponen.
+2. Pilih tahun pelajaran, semester, kelas, dan mata pelajaran.
+3. Klik Atur urutan. Tarik pegangan di samping nama komponen,
+   atau gunakan tombol panah kiri dan kanan pada komponen itu.
+4. Klik Simpan urutan. Urutan tersimpan akan digunakan di daftar
+   dan tabel nilai. Batal menutup jendela tanpa menyimpan perubahan.
+
+Formatif dan Sumatif Harian diurutkan di kelompoknya masing-masing.
+STS dan SAS/SAJ tetap setelah Sumatif Harian. Nilai Akhir Sementara
+tetap di kolom terakhir pada Excel, sebelum identitas tersembunyi.
+
+Terbaru dahulu dan Terlama dahulu adalah pilihan tampilan. Memilih
+salah satunya tidak menghapus urutan tersimpan dan tidak mengubah
+urutan Excel. Pilih Urutan tersimpan untuk kembali ke urutan Anda.
+
+EKSPOR DAN IMPOR EXCEL
+
+- Klik Ekspor Excel setelah menyimpan urutan untuk mendapat file baru.
+- Untuk impor, isi nilai pada kolomnya. Jangan pindahkan atau ubah
+  judul kolom di Excel; ubah urutannya di NUSA.
+- File yang sudah diekspor tetap dapat diimpor jika susunan file,
+  komponen, dan nilai di NUSA masih sesuai. Mengubah urutan di NUSA
+  saja tidak mengubah identitas komponen di file lama.
+- Pengurutan tidak mengubah nilai, bobot, tanggal, atau kunci CBT.
+  Jangan ubah nilai STS dan SAS/SAJ yang dikelola CBT di file impor.

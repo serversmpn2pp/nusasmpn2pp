@@ -3,9 +3,11 @@
 namespace App\Services\Nilai;
 
 use App\Models\AnggotaKelas;
+use App\Models\GuruMataPelajaran;
 use App\Models\KomponenNilai;
 use App\Models\NilaiSiswa;
 use App\Models\Pengguna;
+use App\Support\UrutanKolomNilai;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\ValidationException;
@@ -27,6 +29,37 @@ class InputNilaiKolektifService
             $komponen->sts_manual_difinalisasi_pada !== null => 'STS sudah final',
             default => null,
         };
+    }
+
+    public function simpanUrutan(Pengguna $pengguna, int $penugasanId, string $semester, array $ids, string $sidik): GuruMataPelajaran
+    {
+        return DB::transaction(function () use ($pengguna, $penugasanId, $semester, $ids, $sidik) {
+            $penugasan = $this->inputNilai->queryGuruMataPelajaranDalamCakupan($pengguna)
+                ->where('aktif', true)->lockForUpdate()->findOrFail($penugasanId);
+            $komponen = $penugasan->komponenNilai()->where('aktif', true)->where('semester', $semester)
+                ->whereIn('jenis_komponen', array_keys(UrutanKolomNilai::BISA_DIGESER))->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+
+            if (! hash_equals(UrutanKolomNilai::sidik($komponen), $sidik)) {
+                throw ValidationException::withMessages(['urutan' => 'Daftar atau urutan komponen sudah berubah. Muat ulang halaman.']);
+            }
+            $urutan = collect($ids)->map(fn ($id) => (int) $id);
+            if ($urutan->sort()->values()->all() !== $komponen->keys()->sort()->values()->all()) {
+                throw ValidationException::withMessages(['urutan' => 'Urutan harus berisi semua komponen Formatif dan Sumatif Harian dalam penugasan ini.']);
+            }
+            $kodeJenis = array_flip(array_keys(UrutanKolomNilai::BISA_DIGESER));
+            $jenisTerurut = $urutan->map(fn ($id) => $kodeJenis[$komponen[$id]->jenis_komponen]);
+            if ($jenisTerurut->all() !== $jenisTerurut->sort()->values()->all()) {
+                throw ValidationException::withMessages(['urutan' => 'Komponen hanya dapat digeser di dalam kelompok yang sama.']);
+            }
+
+            foreach ($urutan as $posisi => $id) {
+                if ($komponen[$id]->urutan_kolom !== $posisi + 1) {
+                    KomponenNilai::query()->whereKey($id)->toBase()->update(['urutan_kolom' => $posisi + 1]);
+                }
+            }
+
+            return $penugasan;
+        }, 3);
     }
 
     public function simpan(Pengguna $pengguna, int $penugasanId, string $semester, array $perubahan): array

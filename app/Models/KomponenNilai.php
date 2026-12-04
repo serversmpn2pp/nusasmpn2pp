@@ -27,6 +27,7 @@ class KomponenNilai extends Model
     protected $casts = [
         'tanggal_penilaian' => 'date',
         'urutan' => 'integer',
+        'urutan_kolom' => 'integer',
         'aktif' => 'boolean',
         'dikelola_cbt_terpusat' => 'boolean',
         'sts_manual_difinalisasi_pada' => 'datetime',

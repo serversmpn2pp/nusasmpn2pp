@@ -1256,6 +1256,7 @@ Route::middleware(['auth', 'identitas_sesi'])->group(function () {
             Route::get('input-nilai', [InputNilaiController::class, 'index'])->name('input-nilai.index');
             Route::post('input-nilai', [InputNilaiController::class, 'store'])->name('input-nilai.store');
             Route::get('input-nilai/kolektif', [InputNilaiKolektifController::class, 'index'])->name('input-nilai.kolektif');
+            Route::patch('input-nilai/kolektif/urutan', [InputNilaiKolektifController::class, 'urutan'])->name('input-nilai.kolektif.urutan');
             Route::get('input-nilai/kolektif/export-excel', [InputNilaiKolektifController::class, 'export'])->name('input-nilai.kolektif.export');
             Route::get('input-nilai/kolektif/impor-excel', [ImportNilaiExcelController::class, 'create'])->name('input-nilai.impor.create');
             Route::post('input-nilai/kolektif/impor-excel', [ImportNilaiExcelController::class, 'unggah'])

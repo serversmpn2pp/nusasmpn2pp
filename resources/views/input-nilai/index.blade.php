@@ -186,7 +186,7 @@
             'tahun_pelajaran_id' => $filter['tahun_pelajaran_id'],
             'kelas_id' => $filter['kelas_id'],
             'semester' => $filter['semester'] !== 'semua' ? $filter['semester'] : null,
-            'urut_tanggal' => $filter['urut_tanggal'],
+            'urut_tanggal' => request()->has('urut_tanggal') ? $filter['urut_tanggal'] : null,
             'guru_mata_pelajaran_id' => $komponenDipilih?->guru_mata_pelajaran_id,
         ])),
         'tautanPerKomponen' => request()->fullUrl(),

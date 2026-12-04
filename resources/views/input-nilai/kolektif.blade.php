@@ -12,6 +12,7 @@
         ]);
         $perKomponen = route('input-nilai.index', [
             ...$cakupan,
+            'urut_tanggal' => $urutTanggal === 'tersimpan' ? null : $urutTanggal,
             ...($komponenDipilih->isNotEmpty() ? ['komponen_nilai_id' => $komponenDipilih->first()->id] : []),
         ]);
         $jumlahPerMapel = $daftarPenugasan->countBy('mata_pelajaran_id');
@@ -21,6 +22,11 @@
     <div class="page-header">
         <div><p class="eyebrow">Penilaian</p><h1 class="page-title">Input nilai</h1></div>
         <div class="actions">
+            @if ($bolehAturUrutan)
+                <button type="button" class="button button-muted" aria-haspopup="dialog" aria-controls="bulk-order-dialog" data-bulk-order-open hidden>
+                    <i data-lucide="arrow-left-right" aria-hidden="true"></i> Atur urutan
+                </button>
+            @endif
             @if ($daftarKomponen->isNotEmpty())
                 <a href="{{ route('input-nilai.kolektif.export', ['guru_mata_pelajaran_id' => $penugasan->id, 'semester' => $semester]) }}"
                     class="button button-muted" data-bulk-export title="Unduh semua nilai yang sudah tersimpan">
@@ -46,6 +52,9 @@
     @endif
     @if (session('berhasil'))
         <div class="alert" role="status">{{ session('berhasil') }}</div>
+    @endif
+    @if ($bolehAturUrutan)
+        @include('input-nilai._urut-komponen')
     @endif
 
     @if ($daftarTahun->isEmpty())
@@ -88,8 +97,11 @@
                 </select>
             </div>
             <div class="field">
-                <label for="bulk-urut-tanggal">Urut tanggal penilaian</label>
+                <label for="bulk-urut-tanggal">Urutan komponen</label>
                 <select id="bulk-urut-tanggal" name="urut_tanggal" class="select">
+                    @if ($urutanTersimpan)
+                        <option value="tersimpan" @selected($urutTanggal === 'tersimpan')>Urutan tersimpan</option>
+                    @endif
                     <option value="terbaru" @selected($urutTanggal === 'terbaru')>Terbaru dahulu</option>
                     <option value="terlama" @selected($urutTanggal === 'terlama')>Terlama dahulu</option>
                 </select>
@@ -221,4 +233,7 @@
 
 @push('scripts')
     <script src="{{ asset('js/input-nilai-kolektif.js') }}?v={{ filemtime(public_path('js/input-nilai-kolektif.js')) }}" defer></script>
+    @if ($bolehAturUrutan)
+        <script src="{{ asset('js/urut-komponen-nilai.js') }}?v={{ filemtime(public_path('js/urut-komponen-nilai.js')) }}" defer></script>
+    @endif
 @endpush

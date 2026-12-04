@@ -9,6 +9,7 @@ use App\Services\Nilai\InputNilaiKolektifService;
 use App\Services\Nilai\InputNilaiService;
 use App\Services\Nilai\RekapNilaiRaporService;
 use App\Support\PenulisExcelNilaiRapor;
+use App\Support\UrutanKolomNilai;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -27,7 +28,7 @@ class InputNilaiKolektifController extends Controller
             'kelas_id' => ['nullable', 'integer', 'min:1'],
             'guru_mata_pelajaran_id' => ['nullable', 'integer', 'min:1'],
             'semester' => ['nullable', Rule::in(['ganjil', 'genap'])],
-            'urut_tanggal' => ['nullable', Rule::in(['terbaru', 'terlama'])],
+            'urut_tanggal' => ['nullable', Rule::in(['terbaru', 'terlama', 'tersimpan'])],
             'komponen' => ['nullable', 'array', 'list', 'max:'.InputNilaiKolektifService::MAKS_KOMPONEN],
             'komponen.*' => ['required', 'integer', 'min:1', 'distinct'],
         ]);
@@ -37,7 +38,6 @@ class InputNilaiKolektifController extends Controller
             ->orderByDesc('aktif')->orderByDesc('tanggal_mulai')->orderByDesc('id')->get();
         $tahunId = $daftarTahun->firstWhere('id', $filter['tahun_pelajaran_id'] ?? null)?->id ?? $daftarTahun->first()?->id;
         $semester = $filter['semester'] ?? (now()->month >= 7 ? 'ganjil' : 'genap');
-        $urutTanggal = $filter['urut_tanggal'] ?? 'terbaru';
         $cakupan->where('tahun_pelajaran_id', $tahunId);
         $daftarKelas = Kelas::query()->whereIn('id', (clone $cakupan)->select('kelas_id'))
             ->orderBy('tingkat')->orderBy('nama')->orderBy('id')->get();
@@ -49,11 +49,25 @@ class InputNilaiKolektifController extends Controller
 
         $daftarKomponen = $penugasan
             ? $penugasan->komponenNilai()->where('aktif', true)->where('semester', $semester)
-                ->withExists('kelasUjianCbt')->urutTanggal($urutTanggal)->get()
+                ->withExists('kelasUjianCbt')->urutTanggal($filter['urut_tanggal'] ?? 'terbaru')->get()
             : collect();
         if ($penugasan) {
             $daftarKomponen->each(fn ($item) => $item->setRelation('guruMataPelajaran', $penugasan));
         }
+        $urutanTersimpan = UrutanKolomNilai::tersimpan($daftarKomponen);
+        $urutTanggal = $filter['urut_tanggal'] ?? ($urutanTersimpan ? 'tersimpan' : 'terbaru');
+        if ($urutTanggal === 'tersimpan' && ! $urutanTersimpan) {
+            $urutTanggal = 'terbaru';
+        }
+        $komponenTerurut = UrutanKolomNilai::susun($daftarKomponen);
+        if ($urutTanggal === 'tersimpan') {
+            $daftarKomponen = $komponenTerurut;
+        }
+        $komponenBisaDigeser = $komponenTerurut->whereIn('jenis_komponen', array_keys(UrutanKolomNilai::BISA_DIGESER));
+        $grupUrutan = $komponenBisaDigeser->groupBy('jenis_komponen');
+        $bolehAturUrutan = $komponenBisaDigeser->count() <= UrutanKolomNilai::MAKS_KOMPONEN
+            && $grupUrutan->contains(fn ($grup) => $grup->count() > 1);
+        $sidikUrutan = $bolehAturUrutan ? UrutanKolomNilai::sidik($komponenBisaDigeser) : null;
         $alasanTerkunci = $daftarKomponen->mapWithKeys(fn ($item) => [$item->id => $this->kolektif->alasanTerkunci($item)]);
         $komponenDipilih = $daftarKomponen->whereIn('id', $filter['komponen'] ?? [])
             ->reject(fn ($item) => $alasanTerkunci->get($item->id))->values();
@@ -69,7 +83,30 @@ class InputNilaiKolektifController extends Controller
         return view('input-nilai.kolektif', compact(
             'daftarTahun', 'tahunId', 'semester', 'urutTanggal', 'daftarKelas', 'kelasId', 'daftarPenugasan', 'penugasan',
             'daftarKomponen', 'alasanTerkunci', 'komponenDipilih', 'anggota', 'nilaiSiswa', 'predikat', 'dipublikasikan',
+            'urutanTersimpan', 'grupUrutan', 'bolehAturUrutan', 'sidikUrutan',
         ));
+    }
+
+    public function urutan(Request $request)
+    {
+        $data = $request->validate([
+            'guru_mata_pelajaran_id' => ['required', 'integer', 'min:1'],
+            'semester' => ['required', Rule::in(['ganjil', 'genap'])],
+            'sidik' => ['required', 'string', 'regex:/\A[a-f0-9]{64}\z/'],
+            'urutan' => ['required', 'array', 'list', 'min:2', 'max:'.UrutanKolomNilai::MAKS_KOMPONEN],
+            'urutan.*' => ['required', 'integer', 'min:1', 'distinct'],
+            'komponen_dipilih' => ['nullable', 'array', 'list', 'max:'.InputNilaiKolektifService::MAKS_KOMPONEN],
+            'komponen_dipilih.*' => ['required', 'integer', 'min:1', 'distinct'],
+        ]);
+        $penugasan = $this->kolektif->simpanUrutan(
+            $request->user(), (int) $data['guru_mata_pelajaran_id'], $data['semester'], $data['urutan'], $data['sidik'],
+        );
+
+        return redirect()->route('input-nilai.kolektif', [
+            'tahun_pelajaran_id' => $penugasan->tahun_pelajaran_id, 'kelas_id' => $penugasan->kelas_id,
+            'guru_mata_pelajaran_id' => $penugasan->id, 'semester' => $data['semester'],
+            'urut_tanggal' => 'tersimpan', 'komponen' => $data['komponen_dipilih'] ?? null,
+        ])->with('berhasil', 'Urutan komponen berhasil disimpan.');
     }
 
     public function store(Request $request): JsonResponse

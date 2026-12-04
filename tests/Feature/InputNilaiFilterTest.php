@@ -553,6 +553,89 @@ class InputNilaiFilterTest extends TestCase
         $this->assertSame('80', (string) $this->selExcel($nilai, 'F6')->v);
     }
 
+    public function test_urutan_kolom_tersimpan_di_tabel_dan_excel_tanpa_mengubah_nilai_atau_bobot(): void
+    {
+        $d = $this->data();
+        $f1 = $d['formatif'];
+        $f1->update(['tanggal_penilaian' => '2026-09-01']);
+        $f2 = $this->komponen($d['mapelA'], 'formatif', 'Formatif 2');
+        $f2->update(['tanggal_penilaian' => '2026-09-02']);
+        $f3 = $this->komponen($d['mapelA'], 'formatif', 'Formatif 3');
+        $f3->update(['tanggal_penilaian' => '2026-09-03']);
+        $s1 = $this->komponen($d['mapelA'], 'sumatif', 'Sumatif Harian 1');
+        $s2 = $this->komponen($d['mapelA'], 'sumatif', 'Sumatif Harian 2');
+        $sas = $this->komponen($d['mapelA'], 'sas_saj', 'SAS CBT');
+        $sas->forceFill(['dikelola_cbt_terpusat' => true])->save();
+        $this->skemaExport($d, [40, 25, 15, 20], 8);
+        $publikasi = PublikasiNilaiSiswa::create(['guru_mata_pelajaran_id' => $d['mapelA']->id, 'semester' => 'ganjil',
+            'dipublikasikan' => true, 'dipublikasikan_pada' => now()]);
+        $nilaiAwal = NilaiSiswa::orderBy('id')->get()->toArray();
+        $konteks = ['tahun_pelajaran_id' => $d['tahun']->id, 'kelas_id' => $d['kelasA']->id,
+            'guru_mata_pelajaran_id' => $d['mapelA']->id, 'semester' => 'ganjil'];
+        $url = route('input-nilai.kolektif', [...$konteks, 'komponen' => [$f1->id, $f2->id, $f3->id, $s1->id, $s2->id]]);
+        $excel = route('input-nilai.kolektif.export', $konteks);
+        $this->actingAs($d['guru']);
+        [$sebelum] = $this->bacaExport($this->get($excel)->assertOk());
+        $form = $this->get($url)->assertOk()->assertSeeText('Atur urutan')->assertSeeText('Unduh panduan')
+            ->assertDontSee('name="urutan"', false);
+        $this->capture('urutan-komponen', $form->getContent());
+        $custom = [$f3->id, $f1->id, $f2->id, $s2->id, $s1->id];
+        $this->from($url)->patch(route('input-nilai.kolektif.urutan'), [...$konteks, 'sidik' => $form->viewData('sidikUrutan'),
+            'urutan' => $custom, 'komponen_dipilih' => $custom])->assertSessionHasNoErrors()->assertRedirect(route('input-nilai.kolektif', [
+                ...$konteks, 'urut_tanggal' => 'tersimpan', 'komponen' => $custom,
+            ]));
+        $tabel = $this->get($url)->assertOk()->assertViewHas('urutTanggal', 'tersimpan')
+            ->assertViewHas('komponenDipilih', fn ($items) => $items->modelKeys() === $custom)
+            ->assertViewHas('alasanTerkunci', fn ($alasan) => $alasan->get($sas->id) === KomponenNilai::CBT_BELUM_TERTAUT);
+        $this->capture('urutan-komponen-tersimpan', $tabel->getContent());
+
+        [$sesudah] = $this->bacaExport($this->get($excel)->assertOk());
+        foreach ([$f3, $f1, $f2, $s2, $s1, $d['sts'], $sas] as $i => $item) {
+            $this->assertSame($item->nama, (string) $this->selExcel($sesudah, chr(68 + $i).'5')->is->t);
+        }
+        $this->assertSame('Nilai Akhir Sementara', (string) $this->selExcel($sesudah, 'K5')->is->t);
+        $this->assertSame('80', (string) $this->selExcel($sesudah, 'E6')->v);
+        $this->assertSame((string) $this->selExcel($sebelum, 'K6')->f, (string) $this->selExcel($sesudah, 'K6')->f);
+        $this->assertSame((string) $this->selExcel($sebelum, 'K6')->v, (string) $this->selExcel($sesudah, 'K6')->v);
+        $this->assertSame($nilaiAwal, NilaiSiswa::orderBy('id')->get()->toArray());
+        $this->assertTrue($publikasi->fresh()->dipublikasikan);
+        $this->assertNull($d['formatifB']->fresh()->urutan_kolom);
+        $this->assertNull($sas->fresh()->urutan_kolom);
+
+        $baru = $this->komponen($d['mapelA'], 'formatif', 'Formatif baru');
+        $baru->update(['tanggal_penilaian' => '2026-10-01']);
+        $this->get(route('input-nilai.kolektif', [...$konteks, 'komponen' => [$baru->id, $f1->id]]))->assertOk()
+            ->assertViewHas('komponenDipilih', fn ($items) => $items->modelKeys() === [$f1->id, $baru->id]);
+        $this->get(route('input-nilai.kolektif', [...$konteks, 'urut_tanggal' => 'terlama', 'komponen' => [$f3->id, $f1->id]]))->assertOk()
+            ->assertViewHas('komponenDipilih', fn ($items) => $items->modelKeys() === [$f1->id, $f3->id]);
+        $this->assertSame(1, $f3->fresh()->urutan_kolom);
+    }
+
+    public function test_urut_kolom_menolak_akses_luar_cakupan_pindah_kelompok_dan_versi_lama(): void
+    {
+        $d = $this->data();
+        $f1 = $d['formatif']->id;
+        $f2 = $this->komponen($d['mapelA'], 'formatif', 'Tugas tambahan')->id;
+        $s1 = $this->komponen($d['mapelA'], 'sumatif', 'Sumatif harian')->id;
+        $konteks = ['guru_mata_pelajaran_id' => $d['mapelA']->id, 'semester' => 'ganjil',
+            'tahun_pelajaran_id' => $d['tahun']->id, 'kelas_id' => $d['kelasA']->id];
+        $this->actingAs($d['guru']);
+        $sidik = $this->get(route('input-nilai.kolektif', $konteks))->assertOk()->viewData('sidikUrutan');
+        $url = route('input-nilai.kolektif.urutan');
+        $payload = [...$konteks, 'sidik' => $sidik, 'urutan' => [$f2, $f1, $s1]];
+        $this->patch($url, [...$payload, 'guru_mata_pelajaran_id' => $d['asing']->guru_mata_pelajaran_id])->assertNotFound();
+        foreach ([[$f2, $s1], [$f2, $f1, $d['formatifB']->id], [$f1, $d['sts']->id, $s1], [$s1, $f1, $f2]] as $salah) {
+            $this->patch($url, [...$payload, 'urutan' => $salah])->assertSessionHasErrors('urutan');
+        }
+        $this->patch($url, [...$payload, 'urutan' => [$f1, $f1, $s1]])->assertSessionHasErrors('urutan.0');
+        $this->assertSame(0, KomponenNilai::whereNotNull('urutan_kolom')->count());
+
+        $this->patch($url, $payload)->assertSessionHasNoErrors();
+        $this->patch($url, [...$payload, 'urutan' => [$f1, $f2, $s1]])
+            ->assertSessionHasErrors(['urutan' => 'Daftar atau urutan komponen sudah berubah. Muat ulang halaman.']);
+        $this->assertSame(2, $d['formatif']->fresh()->urutan_kolom);
+    }
+
     public function test_export_excel_membatasi_cakupan_dan_tidak_mengubah_predikat_menjadi_angka(): void
     {
         $d = $this->data();

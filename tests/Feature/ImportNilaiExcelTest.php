@@ -89,6 +89,31 @@ class ImportNilaiExcelTest extends TestCase
         $this->assertDatabaseCount('nilai_siswa', 2);
     }
 
+    public function test_impor_excel_lama_dan_baru_tetap_membaca_id_komponen_setelah_diurutkan(): void
+    {
+        $d = $this->data();
+        $d['formatif']->update(['tanggal_penilaian' => '2026-09-12']);
+        $kedua = $this->komponen($d['penugasan'], 'formatif', 'Formatif berikutnya');
+        $kedua->update(['tanggal_penilaian' => '2026-09-13']);
+        $lama = $this->ekspor($d);
+        $params = [...$this->parameter($d), 'tahun_pelajaran_id' => $d['tahun']->id, 'kelas_id' => $d['kelas']->id];
+        $sidik = $this->get(route('input-nilai.kolektif', $params))->assertOk()->viewData('sidikUrutan');
+        $this->patch(route('input-nilai.kolektif.urutan'), [...$params, 'sidik' => $sidik,
+            'urutan' => [$kedua->id, $d['formatif']->id, $d['sumatif']->id]])->assertSessionHasNoErrors();
+
+        $pratinjau = $this->unggah($d, $lama, fn ($doc) => $this->isi($doc, 'D6', '89,50'))
+            ->assertSessionHasNoErrors()->assertRedirect()->headers->get('Location');
+        $this->post($pratinjau)->assertSessionHasNoErrors();
+        $this->assertNilai($d['formatif'], $d['siswa'][0], 89.5, 'Catatan guru');
+        $this->assertDatabaseMissing('nilai_siswa', ['komponen_nilai_id' => $kedua->id]);
+
+        $pratinjau = $this->unggah($d, $this->ekspor($d), fn ($doc) => $this->isi($doc, 'D6', '93'))
+            ->assertSessionHasNoErrors()->assertRedirect()->headers->get('Location');
+        $this->post($pratinjau)->assertSessionHasNoErrors();
+        $this->assertNilai($kedua, $d['siswa'][0], 93);
+        $this->assertNilai($d['formatif'], $d['siswa'][0], 89.5, 'Catatan guru');
+    }
+
     public function test_kesalahan_nilai_rumus_cbt_dan_sts_final_menahan_seluruh_impor(): void
     {
         $d = $this->data();

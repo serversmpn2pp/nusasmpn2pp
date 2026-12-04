@@ -26,6 +26,9 @@ try {
             submissions.push({method:request.method(),params:url.searchParams});
             name = 'kolektif';
         }
+        if (url.pathname === '/input-nilai/kolektif/urutan' && request.method() === 'POST') {
+            return route.fulfill({status:302,headers:{location:'/audit/urutan-komponen-tersimpan'}});
+        }
         if (url.pathname === '/input-nilai/kolektif/impor-excel') {
             if (request.method() === 'POST') {
                 return route.fulfill({status:302,headers:{location:'/audit/impor-pratinjau'}});
@@ -392,6 +395,62 @@ try {
         assert.deepEqual(labelOverflow,[],`Angka atau status verifikasi terpotong ${width}px`);
     }
 
+    for (const [width,height] of [[320,740],[390,844],[1366,900]]) {
+        await page.setViewportSize({width,height});
+        await page.goto('http://localhost/audit/urutan-komponen');
+        const buka = page.getByRole('button',{name:'Atur urutan',exact:true});
+        const editor = page.getByRole('dialog',{name:'Atur urutan komponen',exact:true});
+        const simpan = editor.getByRole('button',{name:'Simpan urutan',exact:true});
+        const pageCell = page.locator('[data-bulk-cell]').first();
+        const nilaiAwal = await pageCell.inputValue();
+        await pageCell.fill(nilaiAwal === '26' ? '27' : '26');
+        let warning;
+        page.once('dialog', async dialog => { warning = dialog.message(); await dialog.accept(); });
+        await buka.click();
+        assert.match(warning, /nilai yang belum disimpan/);
+        assert.equal(await editor.isVisible(), false);
+        await pageCell.fill(nilaiAwal);
+
+        await buka.click();
+        assert.ok(await editor.isVisible());
+        const order = () => editor.locator('input[name="urutan[]"]').evaluateAll(els => els.map(el => el.value));
+        const awal = await order();
+        assert.equal(awal.length,5);
+        assert.equal(await editor.locator('input[type="number"]').count(),0);
+        assert.ok(await simpan.isDisabled());
+        assert.match(await editor.getByRole('link',{name:'Unduh panduan'}).getAttribute('href'), /\/panduan\/urutan-komponen-nilai\.txt$/);
+        const formatif = editor.locator('[data-bulk-order-list]').first().locator('[data-bulk-order-item]');
+        const sumatif = editor.locator('[data-bulk-order-list]').last().locator('[data-bulk-order-item]');
+        assert.ok(await formatif.first().getByRole('button',{name:/ke kiri$/}).isDisabled());
+        assert.ok(await formatif.last().getByRole('button',{name:/ke kanan$/}).isDisabled());
+        if (width === 1366) {
+            await formatif.last().locator('[data-bulk-order-grip]').dragTo(sumatif.first());
+            assert.deepEqual(await order(),awal);
+            await formatif.last().locator('[data-bulk-order-grip]').dragTo(formatif.nth(1),{targetPosition:{x:8,y:14}});
+        } else {
+            await formatif.last().getByRole('button',{name:/ke kiri$/}).click();
+        }
+        assert.deepEqual(await order(),[awal[0],awal[2],awal[1],awal[3],awal[4]]);
+        assert.ok(await simpan.isEnabled());
+        await editor.getByRole('button',{name:'Batal',exact:true}).click();
+        await editor.waitFor({state:'hidden'});
+        await buka.click();
+        assert.deepEqual(await order(),awal);
+        await formatif.last().getByRole('button',{name:/ke kiri$/}).click();
+        await sumatif.last().getByRole('button',{name:/ke kiri$/}).click();
+        assert.ok(await editor.evaluate(el => el.scrollWidth <= el.clientWidth + 1),`Editor urutan melebar pada ${width}px`);
+        const terpotong = await editor.locator('.bulk-order-item-heading strong, h2, h3, .button:visible').evaluateAll(els => els.filter(el => el.clientWidth && el.scrollWidth > el.clientWidth + 2).map(el => el.textContent.trim()));
+        assert.deepEqual(terpotong,[],`Isi editor urutan terpotong pada ${width}px`);
+        if (width !== 320) await page.screenshot({path:`${output}/urutan-komponen-${width}.png`});
+        const pulse = page.waitForRequest(request => request.method() === 'POST' && new URL(request.url()).pathname === '/input-nilai/kolektif/urutan');
+        await simpan.click();
+        const body = new URLSearchParams((await pulse).postData());
+        assert.equal(body.get('_method'),'PATCH');
+        assert.deepEqual(body.getAll('urutan[]'),[awal[0],awal[2],awal[1],awal[4],awal[3]]);
+        await page.waitForURL('**/audit/urutan-komponen-tersimpan');
+        assert.equal(await page.locator('#bulk-urut-tanggal').inputValue(),'tersimpan');
+    }
+
     assert.deepEqual(errors,[]);
-    console.log(JSON.stringify({result:'passed',widths:sizes.map(([width]) => width),pages:26,checks:['filters','direct-component','empty-state','no-overflow','horizontal-overview','full-width-table','no-table-horizontal-scroll','32-students','predikat-input','dependent-year-class','date-sort','collective-date-sort','component-creation','unsaved-cancel','unsaved-confirm','save-filters','decimal-input','publication-guard','sts-manual-dirty-guard','sts-manual-confirmation','sts-manual-submit','excel-upload','excel-preview','excel-confirmation','sts-remedial-preview','sts-remedial-submit','sts-remedial-kolektif','sts-remedial-sumber','sts-remedial-verifikasi']}));
+    console.log(JSON.stringify({result:'passed',widths:sizes.map(([width]) => width),pages:28,checks:['filters','direct-component','empty-state','no-overflow','horizontal-overview','full-width-table','no-table-horizontal-scroll','32-students','predikat-input','dependent-year-class','date-sort','collective-date-sort','component-creation','unsaved-cancel','unsaved-confirm','save-filters','decimal-input','publication-guard','sts-manual-dirty-guard','sts-manual-confirmation','sts-manual-submit','excel-upload','excel-preview','excel-confirmation','sts-remedial-preview','sts-remedial-submit','sts-remedial-kolektif','sts-remedial-sumber','sts-remedial-verifikasi','component-order-arrows','component-order-drag','component-order-guide','component-order-save']}));
 } finally { await browser.close(); }
