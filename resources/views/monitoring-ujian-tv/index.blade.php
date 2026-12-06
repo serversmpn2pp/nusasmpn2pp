@@ -11,24 +11,39 @@
     <script defer src="{{ asset('js/monitoring-ujian-tv-rincian.js') }}?v={{ filemtime(public_path('js/monitoring-ujian-tv-rincian.js')) }}"></script>
     <script defer src="{{ asset('js/monitoring-ujian-tv.js') }}?v={{ filemtime(public_path('js/monitoring-ujian-tv.js')) }}"></script>
 </head>
-<body class="exam-tv" data-endpoint="{{ route('monitoring-ujian-tv.data') }}">
+<body class="exam-tv" data-view="active" data-endpoint="{{ route('monitoring-ujian-tv.data') }}">
 <main class="tv-screen">
     <header class="tv-header">
-        <div class="brand"><img src="{{ asset('images/logo-nusa.png') }}" alt="Logo NUSA" width="48" height="48"><div><strong>NUSA<span>.</span></strong><p>Monitoring ujian terpusat</p></div></div>
-        <div class="tv-heading"><h1 id="exam-name">Pusat pantau ujian</h1><p id="exam-schedule">Menghubungkan ke kegiatan ujian...</p></div>
+        <div class="brand"><img src="{{ asset('images/logo-nusa.png') }}" alt="Logo NUSA" width="48" height="48"><div><strong>NUSA<span>.</span></strong><p>SMP Negeri 2 Padang Panjang</p></div></div>
+        <div class="tv-heading"><h1 id="exam-name">Monitoring TV Ujian</h1><p id="exam-schedule">Menghubungkan ke kegiatan ujian...</p></div>
         <div class="tv-tools"><div><span id="connection" class="connection waiting" role="status">Menghubungkan</span><p id="updated">Pembaruan 5 detik</p></div><button id="fullscreen" type="button" aria-label="Layar penuh" title="Layar penuh"><i data-lucide="maximize"></i></button></div>
     </header>
     <div id="notice" class="notice" role="status" hidden></div>
     <div class="exam-toolbar">
-        <div class="exam-filters"><label for="jadwal">Jadwal<select id="jadwal"><option value="">Otomatis: jadwal hari ini</option></select></label><label for="sesi">Sesi<select id="sesi"><option value="">Semua sesi paket ini</option></select></label></div>
-        <div class="view-controls"><div class="segments" aria-label="Tampilan monitoring"><button type="button" data-mode="overview" aria-pressed="true"><i data-lucide="layout-grid"></i> Semua ruang</button><button type="button" data-mode="detail" aria-pressed="false"><i data-lucide="list"></i> Detail ruang</button></div><span id="server-clock">--:--:--</span></div>
+        <div class="segments exam-views" role="group" aria-label="Cakupan monitoring">
+            <button type="button" data-tv-view="active" aria-pressed="true"><i data-lucide="layout-grid" aria-hidden="true"></i> Semua Ruang Aktif</button>
+            <button type="button" data-tv-view="schedule" aria-pressed="false"><i data-lucide="calendar-days" aria-hidden="true"></i> Per Jadwal</button>
+        </div>
+        <div id="schedule-controls" class="schedule-controls" hidden>
+            <div class="exam-filters"><label for="jadwal">Jadwal<select id="jadwal"><option value="">Otomatis: jadwal hari ini</option></select></label><label for="sesi">Sesi<select id="sesi"><option value="">Semua sesi paket ini</option></select></label></div>
+            <div class="view-controls"><div class="segments" role="group" aria-label="Tampilan per jadwal"><button type="button" data-mode="overview" aria-pressed="true"><i data-lucide="layout-grid" aria-hidden="true"></i> Ringkasan</button><button type="button" data-mode="detail" aria-pressed="false"><i data-lucide="list" aria-hidden="true"></i> Detail ruang</button></div></div>
+        </div>
+        <div class="exam-clock"><span id="active-date"></span><time id="server-clock">--:--:--</time><span id="server-zone" hidden>WIB</span></div>
     </div>
-    <section class="kpis" aria-label="Ringkasan peserta ujian">
+    <section id="active-view" class="active-exam" aria-label="Semua ruang aktif">
+        <dl class="active-summary" aria-label="Ringkasan semua ruang aktif">
+            @foreach ([['ruang','Ruang aktif','door-open'],['peserta','Peserta di ruang','users'],['selesai','Mengumpulkan','circle-check'],['ruang_perlu_perhatian','Ruang perlu perhatian','triangle-alert']] as [$key,$label,$icon])
+            <div class="active-stat active-stat-{{ $key }}"><dt><i data-lucide="{{ $icon }}" aria-hidden="true"></i>{{ $label }}</dt><dd id="active-stat-{{ $key }}">-</dd></div>
+            @endforeach
+        </dl>
+        <div id="active-groups" class="active-groups"><p class="empty">Menunggu data ruang aktif...</p></div>
+    </section>
+    <section id="schedule-kpis" class="kpis" aria-label="Ringkasan peserta ujian" hidden>
         @foreach ([['total','Peserta terdaftar','users','blue'],['mengerjakan','Mengerjakan','pencil-line','teal'],['selesai','Selesai','circle-check','teal'],['menunggu','Belum mulai','timer','yellow'],['tidak_hadir','Tidak hadir','user-minus','neutral'],['perlu_perhatian','Perlu perhatian','triangle-alert','rose']] as [$key,$label,$icon,$tone])
         <button type="button" class="kpi {{ $tone }}" data-exam-detail="{{ $key }}" aria-haspopup="dialog" aria-controls="exam-detail-dialog" title="Rincian {{ strtolower($label) }}"><div><i data-lucide="{{ $icon }}" aria-hidden="true"></i><span>{{ $label }}</span></div><strong id="stat-{{ $key }}">-</strong><small id="hint-{{ $key }}">Jadwal terpilih</small></button>
         @endforeach
     </section>
-    <div class="exam-layout">
+    <div id="schedule-layout" class="exam-layout" hidden>
         <section class="exam-workspace">
             <div class="workspace-heading"><h2 id="workspace-title">Situasi ruang ujian</h2><div class="room-controls" id="room-controls" hidden><label class="sr-only" for="room">Pilih ruang</label><select id="room"></select><label class="auto-label"><input id="auto-room" type="checkbox" checked> Bergilir</label></div><div class="heading-actions"><span class="tag" id="room-page">- ruang</span><button type="button" id="workspace-detail" class="detail-icon" data-exam-detail="total" title="Rincian peserta" aria-label="Rincian peserta"><i data-lucide="expand"></i></button></div></div>
             <p id="room-meta" class="room-meta" hidden></p>
@@ -50,6 +65,11 @@
 <dialog id="exam-detail-dialog" class="detail-dialog exam-detail-dialog" aria-labelledby="exam-detail-title" aria-describedby="exam-detail-subtitle">
     <header class="detail-header"><div><p class="eyebrow">MONITORING UJIAN TERPUSAT</p><h2 id="exam-detail-title">Rincian peserta</h2><p id="exam-detail-subtitle">Jadwal terpilih</p></div><button type="button" id="exam-detail-close" class="detail-icon" title="Tutup rincian" aria-label="Tutup rincian" autofocus><i data-lucide="x"></i></button></header>
     <div class="exam-detail-room" id="exam-detail-room" hidden></div>
+    <dl class="active-detail-summary" id="active-detail-summary" aria-label="Status peserta di ruang ini" hidden>
+        <div><dt>Mengumpulkan</dt><dd id="active-detail-selesai"></dd></div>
+        <div><dt>Mengerjakan</dt><dd id="active-detail-mengerjakan"></dd></div>
+        <div><dt>Belum mulai</dt><dd id="active-detail-menunggu"></dd></div>
+    </dl>
     <div class="detail-filters">
         <label class="detail-search">Cari nama<input type="search" id="exam-detail-search" maxlength="100" placeholder="Nama peserta" autocomplete="off"></label>
         <div id="exam-detail-extra-filters" class="exam-detail-filter-options">

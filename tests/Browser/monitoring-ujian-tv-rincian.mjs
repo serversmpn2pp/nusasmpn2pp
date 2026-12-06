@@ -32,13 +32,15 @@ try{
             if(url.pathname==='/monitoring-ujian-tv')return route.fulfill({contentType:'text/html',body:html});
             if(url.pathname==='/monitoring-ujian-tv/data'){
                 calls++;inflight++;peak=Math.max(peak,inflight);payload.diperbarui_pada=await page.evaluate(()=>new Date().toISOString());
-                await route.fulfill({status,contentType:'application/json',body:status===200?JSON.stringify(payload):'{}'});inflight--;return;
+                const body=url.searchParams.get('mode')==='aktif'?{...fixture,jadwal_aktif:[],rincian:null}:payload;
+                await route.fulfill({status,contentType:'application/json',body:status===200?JSON.stringify(body):'{}'});inflight--;return;
             }
             const file=path.resolve(root,'public','.'+url.pathname);
             if(!file.startsWith(path.join(root,'public')+path.sep))return route.abort();
             try{const types={'.js':'application/javascript','.css':'text/css','.png':'image/png','.woff2':'font/woff2'};return route.fulfill({body:await readFile(file),contentType:types[path.extname(file)]||'application/octet-stream'});}catch{return route.fulfill({status:404,body:''});}
         });
         await page.goto('http://localhost/monitoring-ujian-tv');
+        await page.getByRole('button',{name:'Per Jadwal',exact:true}).click();
         await page.waitForFunction(()=>document.getElementById('connection').textContent==='Terhubung');
         const url=page.url(),initialCalls=calls;
         for(const kind of ['total','mengerjakan','selesai','menunggu','tidak_hadir','perlu_perhatian']){

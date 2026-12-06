@@ -4,9 +4,9 @@
     const fmt = n => Number(n || 0).toLocaleString('id-ID');
     const labels = {mengerjakan:'Mengerjakan',selesai:'Selesai',menunggu:'Belum mulai',belum_hadir:'Belum hadir',hadir_belum_mulai:'Hadir, belum mulai',tidak_hadir:'Tidak hadir',perlu_perhatian:'Perlu perhatian',terblokir:'Terblokir',nonaktif:'Nonaktif'};
     let data = null, mode = 'peserta', page = 1, lastPage = 1, participantId = null, blocked = false, warning = '', signature = '';
-    let serverTime = 0, receivedTime = 0, opener = null;
+    let serverTime = 0, receivedTime = 0, opener = null, scopedRoomId = null;
     const node = (tag,text,cls) => { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; };
-    const time = value => value ? new Date(value).toLocaleTimeString('id-ID',{timeZone:data?.zona_waktu || 'Asia/Jakarta',hour12:false}) : '-';
+    const time = value => value ? new Date(value).toLocaleTimeString('id-ID',{timeZone:data?.zona_waktu || 'Asia/Jakarta',hourCycle:'h23',hour:'2-digit',minute:'2-digit',second:'2-digit'}).replaceAll('.',':') : '-';
     function message(text) { $('exam-detail-message').textContent = text; $('exam-detail-message').hidden = !text; }
     function options(id,rows,label) {
         const select = $(id), key = JSON.stringify(rows), value = select.value;
@@ -48,20 +48,28 @@
     function render() {
         if (!dialog.open) return;
         if (!data) {
-            $('exam-detail-rows').replaceChildren(); $('exam-detail-count').textContent = 'Menunggu data jadwal';
+            $('exam-detail-rows').replaceChildren(); $('exam-detail-count').textContent = scopedRoomId === null ? 'Menunggu data jadwal' : 'Memuat rincian ruang...';
             $('exam-detail-updated').textContent = ''; $('exam-detail-empty').hidden = true;
+            $('active-detail-summary').hidden = true;
             $('exam-detail-prev').disabled = true; $('exam-detail-next').disabled = true;
-            message(warning || 'Data ujian belum tersedia. Pembaruan otomatis setiap 5 detik.'); return;
+            message(warning); return;
         }
         options('exam-detail-room-filter',data.ruang,'Semua ruang');
         const classes = [...new Set(data.peserta.map(p => p.kelas))].sort((a,b) => a.localeCompare(b,'id',{numeric:true}));
         options('exam-detail-class',classes.map(nama => ({id:nama,nama})),'Semua kelas');
-        const roomId = $('exam-detail-room-filter').value, kelas = $('exam-detail-class').value;
+        const roomId = scopedRoomId ?? $('exam-detail-room-filter').value, kelas = $('exam-detail-class').value;
         const status = $('exam-detail-status').value, q = $('exam-detail-search').value.trim().toLocaleLowerCase('id');
         const room = data.ruang.find(r => String(r.id) === roomId), meta = $('exam-detail-room'); meta.hidden = !room;
         meta.textContent = room ? `${room.nama} \u00b7 Pengawas: ${room.pengawas} \u00b7 ${room.sesi}` : '';
+        $('active-detail-summary').hidden = scopedRoomId === null || !room;
+        if (scopedRoomId !== null && room) {
+            const r = room.ringkasan;
+            $('active-detail-selesai').textContent = fmt(r.selesai);
+            $('active-detail-mengerjakan').textContent = fmt(r.mengerjakan);
+            $('active-detail-menunggu').textContent = fmt(r.belum_hadir + r.hadir_belum_mulai);
+        }
         $('exam-detail-title').textContent = mode === 'aktivitas' ? 'Aktivitas terbaru ujian' : participantId !== null ? 'Rincian peserta' : room ? `Peserta ${room.nama}` : status ? `Peserta ${labels[status].toLocaleLowerCase('id')}` : 'Semua peserta ujian';
-        $('exam-detail-subtitle').textContent = data.jadwal ? `${data.jadwal.nama} \u00b7 ${data.jadwal.tanggal} \u00b7 ${data.jadwal.jam}` : 'Tidak ada jadwal hari ini';
+        $('exam-detail-subtitle').textContent = data.jadwal ? [data.jadwal.nama, ...(scopedRoomId !== null ? [`Tingkat ${data.jadwal.tingkat}`] : []), data.jadwal.tanggal, data.jadwal.jam].join(' \u00b7 ') : 'Tidak ada jadwal hari ini';
         const source = mode === 'aktivitas' ? data.aktivitas : data.peserta;
         const filtered = source.filter(p => (roomId === '' || String(p.ruang_id) === roomId) && (!kelas || p.kelas === kelas)
             && (!q || p.nama.toLocaleLowerCase('id').includes(q)) && (participantId === null || p.id === participantId)
@@ -102,13 +110,16 @@
     function open(button) {
         if (blocked) return;
         const type = button.dataset.examDetail; mode = type === 'aktivitas' ? 'aktivitas' : 'peserta'; resetFilters();
+        scopedRoomId = button.dataset.activeRoomId ?? null;
+        if (scopedRoomId !== null) { data = null; warning = ''; }
+        $('exam-detail-room-filter').closest('label').hidden = scopedRoomId !== null;
         dialog.classList.remove('filters-open'); $('exam-detail-filters-toggle').setAttribute('aria-expanded','false');
         if (data) { options('exam-detail-room-filter',data.ruang,'Semua ruang'); $('exam-detail-room-filter').value = button.dataset.detailRoomId ?? ''; }
         $('exam-detail-status').value = labels[type] ? type : '';
         if (button.dataset.participantId) participantId = Number(button.dataset.participantId);
         $('exam-detail-status-label').hidden = mode === 'aktivitas'; $('exam-detail-search').value = button.dataset.detailQuery || '';
-        $('exam-detail-title').textContent = mode === 'aktivitas' ? 'Aktivitas terbaru ujian' : 'Rincian peserta';
-        $('exam-detail-room').hidden = true; $('exam-detail-subtitle').textContent = 'Jadwal terpilih';
+        $('exam-detail-title').textContent = scopedRoomId !== null ? `Peserta ${button.dataset.roomName}` : mode === 'aktivitas' ? 'Aktivitas terbaru ujian' : 'Rincian peserta';
+        $('exam-detail-room').hidden = true; $('exam-detail-subtitle').textContent = scopedRoomId !== null ? '' : 'Jadwal terpilih';
         $('exam-detail-rows').replaceChildren(); headings(); opener = button;
         document.body.classList.add('detail-open'); dialog.showModal(); render();
     }
@@ -120,12 +131,15 @@
         if (event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom) dialog.close();
     });
     dialog.addEventListener('close',() => {
+        if (dialog.open) return;
         $('exam-detail-rows').replaceChildren(); signature = ''; document.body.classList.remove('detail-open');
         // Polling can replace the opening room card while the modal is open.
         if (opener && !opener.isConnected && !blocked) {
-            const replacement = [...document.querySelectorAll('[data-exam-detail]')].find(b => b.dataset.examDetail === opener.dataset.examDetail && b.dataset.detailRoomId === opener.dataset.detailRoomId && b.dataset.participantId === opener.dataset.participantId);
-            replacement?.focus({preventScroll:true});
+            const replacement = [...document.querySelectorAll('[data-exam-detail]')].find(b => b.dataset.examDetail === opener.dataset.examDetail && b.dataset.detailRoomId === opener.dataset.detailRoomId && b.dataset.participantId === opener.dataset.participantId && b.dataset.activeRoomId === opener.dataset.activeRoomId);
+            (replacement ?? (opener.dataset.activeRoomId ? document.querySelector('[data-tv-view="active"]') : null))?.focus({preventScroll:true});
         }
+        if (scopedRoomId !== null) data = null;
+        scopedRoomId = null; opener = null;
     });
     $('exam-detail-search').addEventListener('input',() => { page = 1; render(); });
     for (const id of ['exam-detail-room-filter','exam-detail-class','exam-detail-status']) $(id).addEventListener('change',() => { participantId = null; page = 1; render(); });
@@ -148,7 +162,7 @@
         },
         unavailable: text => { warning = text; message(text); },
         reset: () => {
-            dialog.close(); data = null; resetFilters(); warning = 'Menunggu data jadwal / sesi terpilih.';
+            dialog.close(); data = null; scopedRoomId = null; resetFilters(); warning = 'Menunggu data jadwal / sesi terpilih.';
             $('exam-detail-rows').replaceChildren(); $('exam-detail-room').textContent = ''; $('exam-detail-room').hidden = true;
             for (const [id,label] of [['exam-detail-room-filter','Semua ruang'],['exam-detail-class','Semua kelas']]) {
                 $(id).replaceChildren(new Option(label,'')); delete $(id).dataset.options;
@@ -157,7 +171,8 @@
         revoke: () => {
             resetFilters();
             blocked = true; dialog.close(); data = null; warning = ''; opener = null; $('exam-detail-rows').replaceChildren();
-            for (const id of ['exam-detail-subtitle','exam-detail-room','exam-detail-count','exam-detail-updated']) $(id).textContent = '';
+            for (const id of ['exam-detail-title','exam-detail-subtitle','exam-detail-room','exam-detail-count','exam-detail-updated','active-detail-selesai','active-detail-mengerjakan','active-detail-menunggu']) $(id).textContent = '';
+            $('active-detail-summary').hidden = true;
             for (const id of ['exam-detail-room-filter','exam-detail-class']) $(id).replaceChildren();
             document.querySelectorAll('[data-exam-detail]').forEach(b => { b.disabled = true; }); message('');
         },

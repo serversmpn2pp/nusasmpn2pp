@@ -183,6 +183,105 @@ class MonitoringTvUjianTest extends TestCase
         $this->getJson(route('monitoring-ujian-tv.data', ['jadwal_id' => $d['jadwal']->id]))->assertOk()->assertJsonPath('ringkasan.total', 8);
     }
 
+    public function test_semua_ruang_aktif_menggabungkan_dua_tingkat_dan_hanya_mengirim_peserta_ruang_yang_diminta(): void
+    {
+        config(['cache.default' => 'database', 'cache.stores.database' => ['driver' => 'database', 'table' => 'cache']]);
+        $delapan = $this->fondasi(115, namaMapel: 'Bahasa Indonesia');
+        $sembilan = $this->fondasi(129, $delapan['kegiatan'], tingkat: 9, jumlahRuang: 7, namaMapel: 'Bahasa Indonesia');
+        $this->perangkat($delapan);
+        $url = route('monitoring-ujian-tv.data', ['mode' => 'aktif']);
+        $sebelum = DB::table('peserta_ujian_cbt')->orderBy('id')->get()->toJson();
+
+        DB::enableQueryLog();
+        DB::flushQueryLog();
+        $ringkas = $this->getJson($url)->assertOk();
+        $this->assertLessThanOrEqual(20, count(DB::getQueryLog()), 'Jumlah kueri tidak bertambah per paket, ruang, atau peserta.');
+        DB::disableQueryLog();
+        $ringkas->assertJsonCount(2, 'jadwal_aktif')->assertJsonPath('jadwal_aktif.0.jadwal.tingkat', 8)
+            ->assertJsonPath('jadwal_aktif.1.jadwal.tingkat', 9)->assertJsonCount(6, 'jadwal_aktif.0.ruang')
+            ->assertJsonCount(7, 'jadwal_aktif.1.ruang')->assertJsonPath('jadwal_aktif.0.peserta', 115)
+            ->assertJsonPath('jadwal_aktif.1.peserta', 129)->assertJsonPath('ringkasan.ruang', 13)
+            ->assertJsonPath('ringkasan.peserta', 244)->assertJsonPath('rincian', null)->assertDontSee('Siswa Uji Monitoring');
+
+        $ruang = $sembilan['rooms'][0];
+        $rincian = $this->getJson($url.'&ruang_id='.$ruang->id)->assertOk()->assertJsonCount(1, 'rincian.ruang')
+            ->assertJsonPath('rincian.jadwal.id', $sembilan['jadwal']->id)->assertJsonPath('rincian.ruang.0.id', $ruang->id)
+            ->assertJsonPath('rincian.peserta.0.kelas', 'IX.A')->assertJsonPath('rincian.peserta.0.meja', 1);
+        $this->assertSame([$ruang->id], collect($rincian->json('rincian.peserta'))->pluck('ruang_id')->unique()->values()->all());
+        foreach (['VIII.A Bilingual', 'TOKEN-RAHASIA', 'PERTANYAAN-RAHASIA', 'KUNCI-RAHASIA', '"jawaban"', '"skor"', '"nilai"'] as $privat) {
+            $rincian->assertDontSee($privat);
+        }
+        $this->assertSame($sebelum, DB::table('peserta_ujian_cbt')->orderBy('id')->get()->toJson());
+        $this->assertDatabaseCount('transaksi_poin_siswa', 0);
+
+        if (getenv('NUSA_CAPTURE_EXAM_TV')) {
+            $folder = storage_path('framework/testing/exam-tv');
+            File::ensureDirectoryExists($folder);
+            File::put($folder.'/aktif.json', $ringkas->getContent());
+            $fixtures = collect([$delapan['rooms'][0], $ruang])->mapWithKeys(fn ($r) => [$r->id => $this->getJson($url.'&ruang_id='.$r->id)->assertOk()->json('rincian')]);
+            File::put($folder.'/aktif-rincian.json', $fixtures->toJson());
+        }
+
+        $p = $sembilan['peserta'][0];
+        $p->update(['status' => 'selesai', 'waktu_selesai' => now()]);
+        $this->travel(5)->seconds();
+        $this->getJson($url.'&ruang_id='.$ruang->id)->assertOk()->assertJsonPath('rincian.peserta.0.status', 'selesai')
+            ->assertJsonPath('ringkasan.selesai', $ringkas->json('ringkasan.selesai') + 1);
+        $prefix = Cache::store('database')->getStore()->getPrefix();
+        $this->assertSame([$prefix.'monitoring-tv:v3:ujian:aktif:'.$delapan['kegiatan']->id], DB::table('cache')
+            ->whereLike('key', $prefix.'monitoring-tv:%')->pluck('key')->all());
+    }
+
+    public function test_semua_ruang_aktif_tidak_membaca_kegiatan_lain_jadwal_mendatang_atau_yang_sudah_berakhir(): void
+    {
+        $d = $this->fondasi();
+        $berikutnya = $this->fondasi(8, $d['kegiatan'], tingkat: 9);
+        $dibatalkan = $this->fondasi(2, $d['kegiatan'], tingkat: 7);
+        $lain = $this->fondasi();
+        $d['jadwal']->update(['waktu_selesai' => '08:45:00']);
+        $berikutnya['jadwal']->update(['waktu_mulai' => '08:45:00', 'waktu_selesai' => '10:00:00']);
+        $berikutnya['sesi']->update(['waktu_mulai' => now()->setTime(8, 45), 'waktu_selesai' => now()->setTime(10, 0)]);
+        $dibatalkan['jadwal']->update(['status' => 'dibatalkan']);
+        $url = route('monitoring-ujian-tv.data', ['mode' => 'aktif']);
+
+        $this->getJson($url)->assertUnauthorized();
+        $this->perangkat($lain);
+        $this->getJson($url.'&ruang_id='.$lain['rooms'][0]->id)->assertOk()->assertJsonPath('rincian.jadwal.id', $lain['jadwal']->id);
+        $this->perangkat($d);
+        $this->getJson($url.'&ruang_id='.$lain['rooms'][0]->id)->assertOk()->assertJsonPath('rincian', null)
+            ->assertJsonCount(1, 'jadwal_aktif')->assertJsonPath('jadwal_aktif.0.jadwal.id', $d['jadwal']->id);
+        $this->getJson($url.'&jadwal_id='.$berikutnya['jadwal']->id)->assertUnprocessable();
+
+        $this->travelTo(now()->setTime(8, 45));
+        $this->getJson($url.'&ruang_id='.$d['rooms'][0]->id)->assertOk()->assertJsonPath('rincian', null)
+            ->assertJsonCount(1, 'jadwal_aktif')->assertJsonPath('jadwal_aktif.0.jadwal.id', $berikutnya['jadwal']->id);
+        $this->travelTo(now()->setTime(10, 0));
+        $this->getJson($url)->assertOk()->assertJsonCount(0, 'jadwal_aktif')->assertJsonPath('ringkasan.ruang', 0);
+
+        $d['kegiatan']->update(['status' => 'nonaktif']);
+        $this->getJson($url)->assertNotFound();
+        PerangkatMonitoring::where('kegiatan_ujian_cbt_id', $d['kegiatan']->id)->update(['dicabut_pada' => now()]);
+        $this->getJson($url)->assertUnauthorized();
+    }
+
+    public function test_ruang_aktif_mengikuti_jam_sesi_dan_mengecualikan_ruang_nonaktif(): void
+    {
+        $d = $this->fondasi();
+        $sesi = SesiUjianCbt::create(['ujian_cbt_id' => $d['ujian']->id, 'kode' => 'S02', 'nama' => 'Sesi kedua', 'status' => 'aktif',
+            'waktu_mulai' => now()->setTime(8, 45), 'waktu_selesai' => now()->setTime(9, 0)]);
+        $d['rooms'][0]->update(['sesi_ujian_cbt_id' => $sesi->id]);
+        $d['rooms'][1]->update(['status' => 'nonaktif']);
+        foreach ([$d['peserta'][0], $d['peserta'][6]] as $peserta) {
+            $peserta->update(['sesi_ujian_cbt_id' => $sesi->id]);
+        }
+        $this->perangkat($d);
+        $url = route('monitoring-ujian-tv.data', ['mode' => 'aktif', 'ruang_id' => $d['rooms'][0]->id]);
+        $this->getJson($url)->assertOk()->assertJsonPath('rincian', null)->assertJsonPath('ringkasan.ruang', 4);
+        $this->travelTo(now()->setTime(8, 45));
+        $this->getJson($url)->assertOk()->assertJsonPath('rincian.sesi_id', $sesi->id)->assertJsonPath('ringkasan.ruang', 5)
+            ->assertJsonCount(2, 'rincian.peserta');
+    }
+
     public function test_query_tetap_dan_tampilan_baca_saja_dengan_fixture_tv_sintetis(): void
     {
         $d = $this->fondasi(getenv('NUSA_CAPTURE_EXAM_TV') ? 48 : 8);
@@ -263,21 +362,21 @@ class MonitoringTvUjianTest extends TestCase
         $this->withCredentials()->withCookie(AksesMonitorTv::COOKIE, $token);
     }
 
-    private function fondasi(int $jumlah = 8): array
+    private function fondasi(int $jumlah = 8, ?KegiatanUjianCbt $kegiatan = null, int $tingkat = 8, int $jumlahRuang = 6, string $namaMapel = 'Matematika'): array
     {
         $suffix = Str::random(8);
-        $tahun = TahunPelajaran::create(['nama' => '2026/2027 '.$suffix, 'aktif' => true]);
+        $tahun = $kegiatan?->tahunPelajaran ?? TahunPelajaran::create(['nama' => '2026/2027 '.$suffix, 'aktif' => true]);
         $jenis = JenisUjianCbt::where('kode', 'STS')->firstOrFail();
-        $kegiatan = KegiatanUjianCbt::create(['nama' => 'Sumatif Tengah Semester 2026/2027', 'kode' => 'TV-'.$suffix, 'tahun_pelajaran_id' => $tahun->id, 'jenis_ujian_cbt_id' => $jenis->id, 'semester' => 'ganjil', 'status' => 'aktif']);
-        $mapel = MataPelajaran::firstOrCreate(['nama' => 'Matematika'], ['kode' => 'MTK-'.$suffix, 'aktif' => true]);
-        $ujian = UjianCbt::create(['kode' => 'PAKET-'.$suffix, 'nama' => 'STS Matematika', 'alur' => 'terpusat', 'tahun_pelajaran_id' => $tahun->id, 'jenis_ujian_cbt_id' => $jenis->id, 'mata_pelajaran_id' => $mapel->id,
-            'semester' => 'ganjil', 'tingkat' => 8, 'status' => 'berlangsung', 'tanggal_mulai' => now()->setTime(8, 0), 'tanggal_selesai' => now()->setTime(9, 0), 'durasi_menit' => 60, 'jumlah_soal' => 3, 'token' => 'TOKEN-RAHASIA']);
-        $jadwal = JadwalUjianCbt::create(['kegiatan_ujian_cbt_id' => $kegiatan->id, 'ujian_cbt_id' => $ujian->id, 'mata_pelajaran_id' => $mapel->id, 'tanggal' => now()->toDateString(), 'waktu_mulai' => '08:00:00', 'waktu_selesai' => '09:00:00', 'tingkat' => 8, 'status' => 'siap']);
+        $kegiatan ??= KegiatanUjianCbt::create(['nama' => 'Sumatif Tengah Semester 2026/2027', 'kode' => 'TV-'.$suffix, 'tahun_pelajaran_id' => $tahun->id, 'jenis_ujian_cbt_id' => $jenis->id, 'semester' => 'ganjil', 'status' => 'aktif']);
+        $mapel = MataPelajaran::firstOrCreate(['nama' => $namaMapel], ['kode' => 'MAPEL-'.$suffix, 'aktif' => true]);
+        $ujian = UjianCbt::create(['kode' => 'PAKET-'.$suffix, 'nama' => 'STS '.$namaMapel, 'alur' => 'terpusat', 'tahun_pelajaran_id' => $tahun->id, 'jenis_ujian_cbt_id' => $jenis->id, 'mata_pelajaran_id' => $mapel->id,
+            'semester' => 'ganjil', 'tingkat' => $tingkat, 'status' => 'berlangsung', 'tanggal_mulai' => now()->setTime(8, 0), 'tanggal_selesai' => now()->setTime(9, 0), 'durasi_menit' => 60, 'jumlah_soal' => 3, 'token' => 'TOKEN-RAHASIA']);
+        $jadwal = JadwalUjianCbt::create(['kegiatan_ujian_cbt_id' => $kegiatan->id, 'ujian_cbt_id' => $ujian->id, 'mata_pelajaran_id' => $mapel->id, 'tanggal' => now()->toDateString(), 'waktu_mulai' => '08:00:00', 'waktu_selesai' => '09:00:00', 'tingkat' => $tingkat, 'status' => 'siap']);
         $sesi = SesiUjianCbt::create(['ujian_cbt_id' => $ujian->id, 'kode' => 'S01', 'nama' => 'Sesi pagi', 'waktu_mulai' => now()->setTime(8, 0), 'waktu_selesai' => now()->setTime(9, 0), 'status' => 'aktif']);
-        $kelas = Kelas::create(['nama' => 'VIII.A Bilingual', 'tahun_pelajaran_id' => $tahun->id, 'tingkat' => 8, 'aktif' => true]);
+        $kelas = Kelas::firstOrCreate(['nama' => [7 => 'VII.A', 8 => 'VIII.A Bilingual', 9 => 'IX.A'][$tingkat], 'tahun_pelajaran_id' => $tahun->id], ['tingkat' => $tingkat, 'aktif' => true]);
         $kelasUjian = KelasUjianCbt::create(['ujian_cbt_id' => $ujian->id, 'kelas_id' => $kelas->id]);
         $guru = Pegawai::create(['nama_lengkap' => 'Pengawas Uji Akademik, S.Pd.', 'aktif' => true]);
-        $rooms = collect(range(1, 6))->map(fn ($i) => RuangUjianCbt::create(['ujian_cbt_id' => $ujian->id, 'sesi_ujian_cbt_id' => $sesi->id, 'jadwal_ujian_cbt_id' => $jadwal->id, 'kode' => 'R0'.$i, 'nama' => 'Ruang '.$i, 'pengawas_utama_pegawai_id' => $guru->id, 'status' => 'berlangsung']));
+        $rooms = collect(range(1, $jumlahRuang))->map(fn ($i) => RuangUjianCbt::create(['ujian_cbt_id' => $ujian->id, 'sesi_ujian_cbt_id' => $sesi->id, 'jadwal_ujian_cbt_id' => $jadwal->id, 'kode' => 'R0'.$i, 'nama' => 'Ruang '.$i, 'pengawas_utama_pegawai_id' => $guru->id, 'status' => 'berlangsung']));
         $peserta = [];
         foreach (range(0, $jumlah - 1) as $i) {
             $siswa = Siswa::create(['nama_lengkap' => 'Siswa Uji Monitoring '.($i + 1), 'aktif' => true]);
@@ -285,17 +384,17 @@ class MonitoringTvUjianTest extends TestCase
             $status = ['aktif', 'aktif', 'sedang_mengerjakan', 'selesai', 'aktif', 'terblokir', 'nonaktif', 'sedang_mengerjakan'][$i % 8];
             $presensi = ['belum_absen', 'hadir', 'hadir', 'hadir', 'izin', 'hadir', 'belum_absen', 'hadir'][$i % 8];
             $peserta[] = PesertaUjianCbt::create(['ujian_cbt_id' => $ujian->id, 'sesi_ujian_cbt_id' => $sesi->id, 'kelas_ujian_cbt_id' => $kelasUjian->id, 'anggota_kelas_id' => $a->id,
-                'ruang_ujian_cbt_id' => $rooms[$i % 6]->id, 'nomor_meja' => intdiv($i, 6) + 1, 'nomor_peserta' => 'TV-'.$suffix.'-'.$i, 'status' => $status, 'status_kehadiran_ujian' => $presensi,
+                'ruang_ujian_cbt_id' => $rooms[$i % $jumlahRuang]->id, 'nomor_meja' => intdiv($i, $jumlahRuang) + 1, 'nomor_peserta' => 'TV-'.$suffix.'-'.$i, 'status' => $status, 'status_kehadiran_ujian' => $presensi,
                 'waktu_mulai' => in_array($status, ['sedang_mengerjakan', 'selesai', 'terblokir']) ? now()->setTime(8, 0) : null,
                 'waktu_selesai' => $status === 'selesai' ? now()->setTime(8, 20) : null,
                 'heartbeat_terakhir_pada' => $i % 8 === 7 ? now()->subMinutes(3) : ($status === 'sedang_mengerjakan' ? now() : null)]);
         }
         $soal = [];
         foreach (range(1, 3) as $i) {
-            $s = SoalCbt::create(['kode' => 'SOAL-'.$suffix.'-'.$i, 'mata_pelajaran_id' => $mapel->id, 'tingkat' => 8, 'jenis_soal' => 'pilihan_ganda', 'pertanyaan' => 'PERTANYAAN-RAHASIA', 'kunci_jawaban' => ['jawaban' => 'KUNCI-RAHASIA'], 'aktif' => true]);
+            $s = SoalCbt::create(['kode' => 'SOAL-'.$suffix.'-'.$i, 'mata_pelajaran_id' => $mapel->id, 'tingkat' => $tingkat, 'jenis_soal' => 'pilihan_ganda', 'pertanyaan' => 'PERTANYAAN-RAHASIA', 'kunci_jawaban' => ['jawaban' => 'KUNCI-RAHASIA'], 'aktif' => true]);
             $soal[] = SoalUjianCbt::create(['ujian_cbt_id' => $ujian->id, 'soal_cbt_id' => $s->id, 'nomor_urut' => $i, 'bobot' => 1]);
         }
 
-        return compact('kegiatan', 'jadwal', 'ujian', 'sesi', 'peserta', 'soal');
+        return compact('kegiatan', 'jadwal', 'ujian', 'sesi', 'peserta', 'soal', 'rooms');
     }
 }
