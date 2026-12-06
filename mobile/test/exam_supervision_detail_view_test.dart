@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nusa/core/theme/app_theme.dart';
@@ -69,6 +70,72 @@ void main() {
     expect(detail.participants.single.appSwitches, 3);
     expect(detail.evidence.single.type, 'daftar_hadir');
     expect(detail.capabilities.unlockSafeMode, isTrue);
+    expect(detail.examToken, isNull);
+  });
+
+  testWidgets('token ruang diperbarui dan dapat disalin di layar kecil', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    const code = '001234';
+    String? copied;
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        copied = (call.arguments as Map)['text'] as String?;
+      }
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+
+    final remote = _FakeExamSupervisionRemoteDataSource()
+      ..examToken = {'memerlukan_token': true, 'kode': null};
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          examSupervisionRemoteDataSourceProvider.overrideWithValue(remote),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.light,
+          home: const ExamSupervisionDetailView(roomId: 11),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final copyButton = find.byTooltip('Salin token');
+    expect(find.text('Belum tersedia'), findsOneWidget);
+    expect(copyButton, findsNothing);
+
+    remote.examToken = {'memerlukan_token': true, 'kode': code};
+    await tester.pump(const Duration(seconds: 15));
+    await tester.pumpAndSettle();
+    expect(find.text('Token ujian'), findsOneWidget);
+    expect(find.text(code), findsOneWidget);
+    await tester.tap(copyButton);
+    await tester.pumpAndSettle();
+    expect(copied, code);
+    expect(find.text('Token ujian disalin.'), findsOneWidget);
+
+    remote.examToken = {'memerlukan_token': false, 'kode': null};
+    await tester.pump(const Duration(seconds: 15));
+    await tester.pumpAndSettle();
+    expect(find.text('Tanpa token'), findsOneWidget);
+    expect(find.text(code), findsNothing);
+    expect(copyButton, findsNothing);
+
+    remote.examToken = null;
+    await tester.pump(const Duration(seconds: 15));
+    await tester.pumpAndSettle();
+    expect(find.text('Token ujian'), findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
   });
 
   testWidgets(
@@ -132,10 +199,14 @@ class _FakeExamSupervisionRemoteDataSource
   int statusChanges = 0;
   int unlockCalls = 0;
   String? lastReason;
+  Map<String, dynamic>? examToken;
 
   @override
   Future<ExamSupervisionDetail> fetchDetail(int roomId) async =>
-      ExamSupervisionDetail.fromJson(_response());
+      ExamSupervisionDetail.fromJson({
+        ..._response(),
+        if (examToken != null) 'token_ujian': examToken,
+      });
 
   @override
   Future<ExamSupervisionDetail> changeRoomStatus(

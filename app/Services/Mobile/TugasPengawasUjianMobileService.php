@@ -87,7 +87,7 @@ class TugasPengawasUjianMobileService
         ];
     }
 
-    public function detail(Pengguna $pengguna, RuangUjianCbt $ruang): array
+    public function detail(Pengguna $pengguna, RuangUjianCbt $ruang, bool $sertakanToken = false): array
     {
         $this->pastikanBolehMelihat($pengguna, $ruang);
         $ruang->load([
@@ -118,6 +118,7 @@ class TugasPengawasUjianMobileService
 
         return [
             'ruang' => $this->ringkasRuang($pengguna, $ruang),
+            'token_ujian' => $sertakanToken ? $this->tokenPaketRuang($pengguna, $ruang) : null,
             'ringkasan' => $this->ringkasanPeserta($peserta),
             'status_kehadiran' => collect(PesertaUjianCbt::DAFTAR_STATUS_KEHADIRAN)
                 ->map(fn (string $label, string $kode) => ['kode' => $kode, 'label' => $label])
@@ -313,6 +314,41 @@ class TugasPengawasUjianMobileService
         $this->notifikasi->kirimBuktiKepadaPanitia($ruang->fresh(), $pengguna->id);
 
         return $this->detail($pengguna, $ruang->fresh());
+    }
+
+    private function tokenPaketRuang(Pengguna $pengguna, RuangUjianCbt $ruang): ?array
+    {
+        $jadwal = $ruang->jadwalUjianCbt;
+        $paket = $ruang->ujianCbt;
+
+        if (! $pengguna->pegawai_id || ! $ruang->ruang_kegiatan_ujian_cbt_id
+            || ! in_array($ruang->status, ['siap', 'berlangsung'], true)
+            || $jadwal?->status !== 'siap'
+            || ! in_array($jadwal->kegiatanUjianCbt?->status, ['draft', 'aktif'], true)
+            || ! $paket?->ujianTerpusat()
+            || ! in_array($paket->status, ['terjadwal', 'berlangsung'], true)
+            || (int) $jadwal->ujian_cbt_id !== (int) $paket->id) {
+            return null;
+        }
+
+        // Penugasan jadwal bisa berubah sebelum salinannya di ruang operasional tersinkron.
+        $ditugaskan = PengawasRuangUjianTerpusat::query()
+            ->where('jadwal_ujian_cbt_id', $jadwal->id)
+            ->where('ruang_kegiatan_ujian_cbt_id', $ruang->ruang_kegiatan_ujian_cbt_id)
+            ->where(fn ($query) => $query->where('pengawas_utama_pegawai_id', $pengguna->pegawai_id)
+                ->orWhere('pengawas_pendamping_pegawai_id', $pengguna->pegawai_id))
+            ->exists();
+
+        if (! $ditugaskan) {
+            return null;
+        }
+
+        $memerlukanToken = (bool) $paket->jenisUjianCbt?->memerlukan_token;
+
+        return [
+            'memerlukan_token' => $memerlukanToken,
+            'kode' => $memerlukanToken && filled($paket->token) ? $paket->token : null,
+        ];
     }
 
     private function ringkasRuang(Pengguna $pengguna, RuangUjianCbt $ruang): array

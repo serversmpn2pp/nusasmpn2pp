@@ -23,7 +23,9 @@ class TugasPengawasUjianController extends Controller
         RuangUjianCbt $ruangUjianCbt,
         TugasPengawasUjianMobileService $service,
     ): JsonResponse {
-        return $this->tanpaCache(['data' => $service->detail($request->user(), $ruangUjianCbt)]);
+        return $this->tanpaCache([
+            'data' => $service->detail($request->user(), $ruangUjianCbt, sertakanToken: true),
+        ]);
     }
 
     public function status(

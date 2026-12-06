@@ -8,6 +8,7 @@ class ExamSupervisionDetail {
     required this.participants,
     required this.evidence,
     required this.capabilities,
+    this.examToken,
     this.generatedAt,
   });
 
@@ -22,6 +23,9 @@ class ExamSupervisionDetail {
         participants: _list(json['peserta'], SupervisionParticipant.fromJson),
         evidence: _list(json['bukti'], SupervisionEvidence.fromJson),
         capabilities: SupervisionCapabilities.fromJson(_map(json['kemampuan'])),
+        examToken: json['token_ujian'] is Map<String, dynamic>
+            ? SupervisionExamToken.fromJson(_map(json['token_ujian']))
+            : null,
         generatedAt: _date(json['dihasilkan_pada']),
       );
 
@@ -31,7 +35,26 @@ class ExamSupervisionDetail {
   final List<SupervisionParticipant> participants;
   final List<SupervisionEvidence> evidence;
   final SupervisionCapabilities capabilities;
+  final SupervisionExamToken? examToken;
   final DateTime? generatedAt;
+}
+
+class SupervisionExamToken {
+  const SupervisionExamToken({required this.requiresToken, this.code});
+
+  factory SupervisionExamToken.fromJson(Map<String, dynamic> json) {
+    final requiresToken = json['memerlukan_token'] == true;
+    final code = json['kode'] as String?;
+    return SupervisionExamToken(
+      requiresToken: requiresToken,
+      code: requiresToken && code != null && code.trim().isNotEmpty
+          ? code
+          : null,
+    );
+  }
+
+  final bool requiresToken;
+  final String? code;
 }
 
 class SupervisionRoom {

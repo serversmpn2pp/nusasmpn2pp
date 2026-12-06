@@ -30,6 +30,7 @@ class TugasPengawasUjianApiTest extends TestCase
     public function test_tugas_pengawas_memerlukan_token_mobile(): void
     {
         $this->getJson(route('api.v1.tugas-pengawas-ujian.index'))->assertUnauthorized();
+        $this->getJson(route('api.v1.tugas-pengawas-ujian.show', 1))->assertUnauthorized();
     }
 
     public function test_pengawas_hanya_mengakses_ruang_tugasnya_dan_dapat_menjalankan_operasional(): void
@@ -44,13 +45,16 @@ class TugasPengawasUjianApiTest extends TestCase
             ->assertJsonPath('data.ringkasan.jumlah', 1)
             ->assertJsonPath('data.items.0.ruang_id', $data['ruang_operasional']->id)
             ->assertJsonPath('data.items.0.dapat_dibuka', true)
-            ->assertJsonPath('data.items.0.peran', 'Pengawas utama');
+            ->assertJsonPath('data.items.0.peran', 'Pengawas utama')
+            ->assertDontSee($data['paket']->token);
 
         $detail = $this->withToken($token)
             ->getJson(route('api.v1.tugas-pengawas-ujian.show', $data['ruang_operasional']))
             ->assertOk()
             ->assertJsonPath('data.ruang.nama', 'Labor Komputer 1')
             ->assertJsonPath('data.ruang.peran_saya', 'Pengawas utama')
+            ->assertJsonPath('data.token_ujian.memerlukan_token', true)
+            ->assertJsonPath('data.token_ujian.kode', $data['paket']->token)
             ->assertJsonPath('data.ringkasan.total', 1)
             ->assertJsonPath('data.peserta.0.nama', 'Siswa Pengawas Mobile')
             ->assertJsonPath('data.peserta.0.perangkat_terikat', true)
@@ -62,7 +66,8 @@ class TugasPengawasUjianApiTest extends TestCase
                 'aksi' => 'mulai',
             ])
             ->assertOk()
-            ->assertJsonPath('data.ruang.status', 'berlangsung');
+            ->assertJsonPath('data.ruang.status', 'berlangsung')
+            ->assertDontSee($data['paket']->token);
 
         $this->withToken($token)
             ->patchJson(route('api.v1.tugas-pengawas-ujian.kehadiran', [
@@ -135,7 +140,67 @@ class TugasPengawasUjianApiTest extends TestCase
 
         $this->withToken($this->token($data['akun_lain']))
             ->getJson(route('api.v1.tugas-pengawas-ujian.show', $data['ruang_operasional']))
-            ->assertForbidden();
+            ->assertForbidden()
+            ->assertDontSee($data['paket']->token);
+    }
+
+    public function test_pengawas_pendamping_melihat_token_sebelum_memulai_ruang(): void
+    {
+        $this->travelTo(now()->setTime(6, 0));
+        $data = $this->fondasi();
+        $pendamping = ['pengawas_pendamping_pegawai_id' => $data['akun_lain']->pegawai_id];
+        $data['penugasan']->update($pendamping);
+        $data['ruang_operasional']->update($pendamping);
+
+        $this->withToken($this->token($data['akun_lain']))
+            ->getJson(route('api.v1.tugas-pengawas-ujian.show', $data['ruang_operasional']))
+            ->assertOk()
+            ->assertJsonPath('data.ruang.peran_saya', 'Pengawas pendamping')
+            ->assertJsonPath('data.ruang.status', 'siap')
+            ->assertJsonPath('data.token_ujian.kode', $data['paket']->token);
+    }
+
+    public function test_token_tidak_terkirim_ketika_penugasan_ruang_belum_tersinkron_setelah_diganti(): void
+    {
+        $data = $this->fondasi();
+        $data['penugasan']->update(['pengawas_utama_pegawai_id' => $data['akun_lain']->pegawai_id]);
+
+        $this->withToken($this->token($data['akun_pengawas']))
+            ->getJson(route('api.v1.tugas-pengawas-ujian.show', $data['ruang_operasional']))
+            ->assertOk()
+            ->assertJsonPath('data.token_ujian', null)
+            ->assertDontSee($data['paket']->token);
+    }
+
+    public function test_token_hanya_tersedia_untuk_paket_dan_ruang_yang_masih_berlaku(): void
+    {
+        $data = $this->fondasi();
+        $url = route('api.v1.tugas-pengawas-ujian.show', $data['ruang_operasional']);
+        $this->withToken($this->token($data['akun_pengawas']));
+
+        $data['paket']->update(['status' => 'draft']);
+        $this->getJson($url)->assertOk()->assertJsonPath('data.token_ujian', null);
+
+        $data['paket']->update(['status' => 'terjadwal']);
+        $data['jadwal']->update(['status' => 'dibatalkan']);
+        $this->getJson($url)->assertOk()->assertJsonPath('data.token_ujian', null);
+
+        $data['jadwal']->update(['status' => 'siap']);
+        $data['ruang_operasional']->update(['status' => 'selesai']);
+        $this->getJson($url)->assertOk()->assertJsonPath('data.token_ujian', null);
+    }
+
+    public function test_paket_tanpa_token_tidak_mengirimkan_kode_lama(): void
+    {
+        $data = $this->fondasi();
+        $data['paket']->jenisUjianCbt->update(['memerlukan_token' => false]);
+
+        $this->withToken($this->token($data['akun_pengawas']))
+            ->getJson(route('api.v1.tugas-pengawas-ujian.show', $data['ruang_operasional']))
+            ->assertOk()
+            ->assertJsonPath('data.token_ujian.memerlukan_token', false)
+            ->assertJsonPath('data.token_ujian.kode', null)
+            ->assertDontSee($data['paket']->token);
     }
 
     public function test_ruang_tidak_dapat_diselesaikan_saat_peserta_masih_mengerjakan(): void
@@ -161,6 +226,7 @@ class TugasPengawasUjianApiTest extends TestCase
             'aktif' => true,
         ]);
         $jenis = JenisUjianCbt::query()->firstOrFail();
+        $jenis->update(['memerlukan_token' => true]);
         $mapel = MataPelajaran::create([
             'kode' => 'MTK-PENGAWAS',
             'nama' => 'Matematika',
@@ -212,6 +278,7 @@ class TugasPengawasUjianApiTest extends TestCase
             'tanggal_selesai' => now()->startOfDay()->addHours(9),
             'durasi_menit' => 90,
             'jumlah_soal' => 20,
+            'token' => '001234',
             'status' => 'terjadwal',
         ]);
         $jadwal->update(['ujian_cbt_id' => $ujian->id]);
@@ -271,7 +338,7 @@ class TugasPengawasUjianApiTest extends TestCase
             'aktif' => true,
             'akun_sistem' => false,
         ]);
-        PengawasRuangUjianTerpusat::create([
+        $penugasan = PengawasRuangUjianTerpusat::create([
             'jadwal_ujian_cbt_id' => $jadwal->id,
             'ruang_kegiatan_ujian_cbt_id' => $ruangKegiatan->id,
             'pengawas_utama_pegawai_id' => $pengawas->id,
@@ -305,6 +372,9 @@ class TugasPengawasUjianApiTest extends TestCase
         return [
             'akun_pengawas' => $akunPengawas,
             'akun_lain' => $akunLain,
+            'jadwal' => $jadwal,
+            'paket' => $ujian,
+            'penugasan' => $penugasan,
             'ruang_operasional' => $ruangOperasional,
             'peserta' => $peserta,
         ];

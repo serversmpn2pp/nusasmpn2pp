@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:nusa/shared/widgets/exam_unlock_dialog.dart';
@@ -97,6 +98,10 @@ class _ExamSupervisionDetailViewState
               children: [
                 _RoomHero(room: data.room),
                 const SizedBox(height: 11),
+                if (data.examToken case final token?) ...[
+                  _ExamTokenCard(token: token),
+                  const SizedBox(height: 11),
+                ],
                 _LiveStrip(data: data, autoRefresh: _autoRefresh, busy: _busy),
                 const SizedBox(height: 11),
                 _RoomActions(
@@ -522,6 +527,64 @@ class _HeroInfo extends StatelessWidget {
       ],
     ),
   );
+}
+
+class _ExamTokenCard extends StatelessWidget {
+  const _ExamTokenCard({required this.token});
+
+  final SupervisionExamToken token;
+
+  @override
+  Widget build(BuildContext context) {
+    final code = token.code;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: NusaColors.accent.withValues(alpha: 0.11),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: NusaColors.accent.withValues(alpha: 0.35)),
+      ),
+      child: ListTile(
+        leading: const Icon(Icons.key_rounded, color: Color(0xFF806000)),
+        title: const Text(
+          'Token ujian',
+          style: TextStyle(
+            color: NusaColors.primaryDark,
+            fontSize: 12,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        subtitle: Text(
+          code ?? (token.requiresToken ? 'Belum tersedia' : 'Tanpa token'),
+          style: TextStyle(
+            color: NusaColors.primaryDark,
+            fontSize: code == null ? 14 : 22,
+            fontWeight: FontWeight.w800,
+          ),
+        ),
+        trailing: code == null
+            ? null
+            : IconButton(
+                tooltip: 'Salin token',
+                color: NusaColors.primary,
+                icon: const Icon(Icons.copy_rounded, size: 20),
+                onPressed: () => _copy(context, code),
+              ),
+      ),
+    );
+  }
+
+  Future<void> _copy(BuildContext context, String code) async {
+    var message = 'Token ujian disalin.';
+    try {
+      await Clipboard.setData(ClipboardData(text: code));
+    } on PlatformException {
+      message = 'Token ujian gagal disalin.';
+    }
+    if (context.mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
+    }
+  }
 }
 
 class _LiveStrip extends StatelessWidget {
