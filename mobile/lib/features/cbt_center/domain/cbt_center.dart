@@ -197,6 +197,9 @@ class CbtSupervisorTask {
     this.examType,
     this.date,
     this.time,
+    this.level,
+    this.session,
+    this.scheduleGroup,
     this.evidenceStatus,
     this.roomId,
     this.status,
@@ -213,6 +216,9 @@ class CbtSupervisorTask {
         subject: json['mata_pelajaran'] as String? ?? '-',
         date: json['tanggal'] as String?,
         time: json['waktu'] as String?,
+        level: _nullableInteger(json['tingkat']),
+        session: json['label_sesi'] as String?,
+        scheduleGroup: json['kelompok_jadwal'] as String?,
         room: json['ruang'] as String? ?? '-',
         role: json['peran'] as String? ?? '-',
         evidenceStatus: json['status_bukti'] as String?,
@@ -230,6 +236,9 @@ class CbtSupervisorTask {
   final String subject;
   final String? date;
   final String? time;
+  final int? level;
+  final String? session;
+  final String? scheduleGroup;
   final String room;
   final String role;
   final String? evidenceStatus;
@@ -237,6 +246,14 @@ class CbtSupervisorTask {
   final int studentCount;
   final String? status;
   final String? statusLabel;
+
+  String? get levelLabel => switch (level) {
+    7 => 'Tingkat VII',
+    8 => 'Tingkat VIII',
+    9 => 'Tingkat IX',
+    final int number when number > 0 => 'Tingkat $number',
+    _ => null,
+  };
 }
 
 class CbtStudent {

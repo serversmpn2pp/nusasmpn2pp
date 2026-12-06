@@ -8,26 +8,34 @@ class ExamSupervisionDetail {
     required this.participants,
     required this.evidence,
     required this.capabilities,
+    this.attendanceOpen = true,
+    this.attendanceWindowMessage,
+    this.finishBlockReason,
     this.examToken,
     this.generatedAt,
   });
 
-  factory ExamSupervisionDetail.fromJson(Map<String, dynamic> json) =>
-      ExamSupervisionDetail(
-        room: SupervisionRoom.fromJson(_map(json['ruang'])),
-        summary: SupervisionSummary.fromJson(_map(json['ringkasan'])),
-        attendanceOptions: _list(
-          json['status_kehadiran'],
-          AttendanceOption.fromJson,
-        ),
-        participants: _list(json['peserta'], SupervisionParticipant.fromJson),
-        evidence: _list(json['bukti'], SupervisionEvidence.fromJson),
-        capabilities: SupervisionCapabilities.fromJson(_map(json['kemampuan'])),
-        examToken: json['token_ujian'] is Map<String, dynamic>
-            ? SupervisionExamToken.fromJson(_map(json['token_ujian']))
-            : null,
-        generatedAt: _date(json['dihasilkan_pada']),
-      );
+  factory ExamSupervisionDetail.fromJson(Map<String, dynamic> json) {
+    final window = _map(json['jendela_presensi']);
+    return ExamSupervisionDetail(
+      room: SupervisionRoom.fromJson(_map(json['ruang'])),
+      summary: SupervisionSummary.fromJson(_map(json['ringkasan'])),
+      attendanceOptions: _list(
+        json['status_kehadiran'],
+        AttendanceOption.fromJson,
+      ),
+      participants: _list(json['peserta'], SupervisionParticipant.fromJson),
+      evidence: _list(json['bukti'], SupervisionEvidence.fromJson),
+      capabilities: SupervisionCapabilities.fromJson(_map(json['kemampuan'])),
+      attendanceOpen: window['dibuka'] as bool? ?? true,
+      attendanceWindowMessage: window['pesan'] as String?,
+      finishBlockReason: json['alasan_belum_bisa_selesai'] as String?,
+      examToken: json['token_ujian'] is Map<String, dynamic>
+          ? SupervisionExamToken.fromJson(_map(json['token_ujian']))
+          : null,
+      generatedAt: _date(json['dihasilkan_pada']),
+    );
+  }
 
   final SupervisionRoom room;
   final SupervisionSummary summary;
@@ -35,6 +43,9 @@ class ExamSupervisionDetail {
   final List<SupervisionParticipant> participants;
   final List<SupervisionEvidence> evidence;
   final SupervisionCapabilities capabilities;
+  final bool attendanceOpen;
+  final String? attendanceWindowMessage;
+  final String? finishBlockReason;
   final SupervisionExamToken? examToken;
   final DateTime? generatedAt;
 }
@@ -315,6 +326,7 @@ class SupervisionCapabilities {
   const SupervisionCapabilities({
     required this.manageRoom,
     required this.changeAttendance,
+    required this.openAttendanceScanner,
     required this.resetDevice,
     required this.unlockSafeMode,
     required this.changeEvidence,
@@ -325,6 +337,9 @@ class SupervisionCapabilities {
       SupervisionCapabilities(
         manageRoom: json['mengelola_ruang'] as bool? ?? false,
         changeAttendance: json['mengubah_kehadiran'] as bool? ?? false,
+        openAttendanceScanner:
+            (json['membuka_scan_kehadiran'] ?? json['mengubah_kehadiran']) ==
+            true,
         resetDevice: json['mereset_perangkat'] as bool? ?? false,
         unlockSafeMode: json['membuka_mode_aman'] as bool? ?? false,
         changeEvidence: json['mengubah_bukti'] as bool? ?? false,
@@ -333,6 +348,7 @@ class SupervisionCapabilities {
 
   final bool manageRoom;
   final bool changeAttendance;
+  final bool openAttendanceScanner;
   final bool resetDevice;
   final bool unlockSafeMode;
   final bool changeEvidence;

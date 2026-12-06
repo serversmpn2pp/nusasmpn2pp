@@ -192,6 +192,86 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('ruang belum bisa ditutup selama server mengirim alasan', (
+    tester,
+  ) async {
+    const reason = 'Masih ada 1 peserta hadir yang belum mulai.';
+    final remote = _FakeExamSupervisionRemoteDataSource()
+      ..roomStatus = 'berlangsung'
+      ..finishBlockReason = reason;
+    await _pumpSupervision(tester, remote);
+
+    final finish = find.byKey(const Key('supervision-finish-room'));
+    expect(tester.widget<FilledButton>(finish).onPressed, isNull);
+    expect(find.text(reason), findsOneWidget);
+
+    remote.finishBlockReason = null;
+    await tester.pump(const Duration(seconds: 15));
+    await tester.pumpAndSettle();
+    expect(tester.widget<FilledButton>(finish).onPressed, isNotNull);
+    expect(find.text(reason), findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('sebelum presensi dibuka hanya bisa membatalkan catatan', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 1100);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    const message = 'Presensi dapat dicatat mulai pukul 06:30.';
+    final remote = _FakeExamSupervisionRemoteDataSource()
+      ..attendanceWindow = {'dibuka': false, 'pesan': message}
+      ..openAttendanceScanner = false;
+    await _pumpSupervision(tester, remote);
+
+    expect(find.text(message), findsOneWidget);
+    expect(find.text('Scan Presensi'), findsNothing);
+    final participant = find.byKey(const Key('supervision-participant-31'));
+    final menu = find.descendant(
+      of: participant,
+      matching: find.byType(PopupMenuButton<String>),
+    );
+    await tester.tap(menu);
+    await tester.pumpAndSettle();
+    expect(find.text('Ubah presensi'), findsNothing);
+    await tester.tap(find.text('Batalkan presensi'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Batalkan Presensi'));
+    await tester.pumpAndSettle();
+    expect(remote.lastAttendance, 'belum_absen');
+
+    remote.attendanceWindow = {'dibuka': true};
+    await tester.pump(const Duration(seconds: 15));
+    await tester.pumpAndSettle();
+    await tester.tap(menu);
+    await tester.pumpAndSettle();
+    expect(find.text('Ubah presensi'), findsOneWidget);
+    expect(find.text('Batalkan presensi'), findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+}
+
+Future<void> _pumpSupervision(
+  WidgetTester tester,
+  _FakeExamSupervisionRemoteDataSource remote,
+) async {
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: [
+        examSupervisionRemoteDataSourceProvider.overrideWithValue(remote),
+      ],
+      child: MaterialApp(
+        theme: AppTheme.light,
+        home: const ExamSupervisionDetailView(roomId: 11),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
 }
 
 class _FakeExamSupervisionRemoteDataSource
@@ -200,13 +280,31 @@ class _FakeExamSupervisionRemoteDataSource
   int unlockCalls = 0;
   String? lastReason;
   Map<String, dynamic>? examToken;
+  Map<String, dynamic>? attendanceWindow;
+  bool? openAttendanceScanner;
+  String roomStatus = 'siap';
+  String? finishBlockReason;
+  String? lastAttendance;
 
   @override
-  Future<ExamSupervisionDetail> fetchDetail(int roomId) async =>
-      ExamSupervisionDetail.fromJson({
-        ..._response(),
-        if (examToken != null) 'token_ujian': examToken,
-      });
+  Future<ExamSupervisionDetail> fetchDetail(int roomId) async {
+    final response = _response(
+      roomStatus: roomStatus,
+      attendance: lastAttendance ?? 'hadir',
+    );
+    if (openAttendanceScanner case final allowed?) {
+      (response['kemampuan']
+              as Map<String, dynamic>)['membuka_scan_kehadiran'] =
+          allowed;
+    }
+    return ExamSupervisionDetail.fromJson({
+      ...response,
+      if (examToken != null) 'token_ujian': examToken,
+      if (attendanceWindow != null) 'jendela_presensi': attendanceWindow,
+      if (finishBlockReason != null)
+        'alasan_belum_bisa_selesai': finishBlockReason,
+    });
+  }
 
   @override
   Future<ExamSupervisionDetail> changeRoomStatus(
@@ -232,7 +330,10 @@ class _FakeExamSupervisionRemoteDataSource
     required int participantId,
     required String status,
     required String? notes,
-  }) async => ExamSupervisionDetail.fromJson(_response());
+  }) async {
+    lastAttendance = status;
+    return fetchDetail(roomId);
+  }
 
   @override
   Future<ExamSupervisionDetail> resetDevice({
@@ -267,14 +368,17 @@ class _FakeExamSupervisionRemoteDataSource
       ExamSupervisionDetail.fromJson(_response());
 }
 
-Map<String, dynamic> _response() => {
+Map<String, dynamic> _response({
+  String roomStatus = 'siap',
+  String attendance = 'hadir',
+}) => {
   'ruang': {
     'id': 11,
     'kode': 'LAB-1',
     'nama': 'Labor Komputer 1',
     'lokasi': 'Lantai 1',
-    'status': 'siap',
-    'label_status': 'Siap',
+    'status': roomStatus,
+    'label_status': roomStatus == 'berlangsung' ? 'Berlangsung' : 'Siap',
     'terkunci': true,
     'kegiatan': 'Ujian Sekolah',
     'jenis_ujian': 'Ujian Sekolah',
@@ -321,8 +425,8 @@ Map<String, dynamic> _response() => {
       'nomor_meja': 1,
       'status': 'terblokir',
       'label_status': 'Terblokir',
-      'kehadiran': 'hadir',
-      'label_kehadiran': 'Hadir',
+      'kehadiran': attendance,
+      'label_kehadiran': attendance == 'hadir' ? 'Hadir' : 'Belum absen',
       'jawaban_tersimpan': 18,
       'perangkat_terikat': true,
       'perangkat': 'android-device-001',

@@ -1,0 +1,6 @@
+<id>
+Token ujian terpusat dapat dilihat dan disalin oleh pengawas yang ditugaskan.
+Tugas hari ini tampil paling atas, dengan tingkat dan sesi pada kartu ruang.
+Presensi manual mengikuti waktu buka yang sama dengan scan. Catatan yang salah tetap dapat dibatalkan sebelum presensi dibuka.
+Ruang belum dapat ditutup jika masih ada peserta yang mengerjakan, ditahan, atau sudah hadir dan masih dapat memulai ujian.
+</id>

@@ -36,6 +36,7 @@ class TugasPengawasUjianApiTest extends TestCase
     public function test_pengawas_hanya_mengakses_ruang_tugasnya_dan_dapat_menjalankan_operasional(): void
     {
         Storage::fake('local');
+        $this->travelTo(now()->setTime(8, 0));
         $data = $this->fondasi();
         $token = $this->token($data['akun_pengawas']);
 
@@ -114,6 +115,7 @@ class TugasPengawasUjianApiTest extends TestCase
             ->assertJsonPath('data.ruang.status_bukti', 'menunggu_pemeriksaan')
             ->assertJsonPath('data.kemampuan.mengubah_bukti', false);
 
+        $data['peserta']->update(['status' => 'selesai']);
         $this->withToken($token)
             ->patchJson(route('api.v1.tugas-pengawas-ujian.status', $data['ruang_operasional']), [
                 'aksi' => 'selesai',
@@ -206,6 +208,7 @@ class TugasPengawasUjianApiTest extends TestCase
     public function test_ruang_tidak_dapat_diselesaikan_saat_peserta_masih_mengerjakan(): void
     {
         $data = $this->fondasi();
+        $data['ruang_operasional']->update(['status' => 'berlangsung']);
         $data['peserta']->update(['status' => 'sedang_mengerjakan']);
 
         $this->withToken($this->token($data['akun_pengawas']))
@@ -213,7 +216,114 @@ class TugasPengawasUjianApiTest extends TestCase
                 'aksi' => 'selesai',
             ])
             ->assertUnprocessable()
-            ->assertJsonValidationErrors('aksi');
+            ->assertJsonPath('errors.aksi.0', 'Masih ada peserta yang mengerjakan atau ditahan Mode Aman.');
+    }
+
+    public function test_presensi_pengawas_mengikuti_jendela_yang_sama_dan_bisa_membatalkan_catatan_salah(): void
+    {
+        $this->travelTo(now()->setTime(6, 29, 59));
+        $data = $this->fondasi();
+        $this->withToken($this->token($data['akun_pengawas']));
+        $detail = route('api.v1.tugas-pengawas-ujian.show', $data['ruang_operasional']);
+        $presensi = route('api.v1.tugas-pengawas-ujian.kehadiran', [$data['ruang_operasional'], $data['peserta']]);
+
+        $this->getJson($detail)
+            ->assertOk()
+            ->assertJsonPath('data.jendela_presensi.dibuka', false)
+            ->assertJsonPath('data.kemampuan.membuka_scan_kehadiran', false);
+        $this->patchJson($presensi, ['status' => 'hadir'])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('status');
+        $this->assertSame('belum_absen', $data['peserta']->fresh()->status_kehadiran_ujian);
+
+        $data['peserta']->update([
+            'status_kehadiran_ujian' => 'hadir',
+            'absen_ujian_pada' => now(),
+            'absen_ujian_oleh_pengguna_id' => $data['akun_pengawas']->id,
+        ]);
+        $this->patchJson($presensi, ['status' => 'belum_absen'])
+            ->assertOk()
+            ->assertJsonPath('data.peserta.0.kehadiran', 'belum_absen');
+        $this->assertNull($data['peserta']->fresh()->absen_ujian_pada);
+
+        $this->travelTo(now()->setTime(6, 30));
+        $this->patchJson($presensi, ['status' => 'hadir'])
+            ->assertOk()
+            ->assertJsonPath('data.jendela_presensi.dibuka', true)
+            ->assertJsonPath('data.peserta.0.kehadiran', 'hadir');
+    }
+
+    public function test_ruang_tidak_ditutup_sebelum_jadwal_dan_selama_peserta_hadir_masih_bisa_mulai(): void
+    {
+        $this->travelTo(now()->setTime(7, 15));
+        $data = $this->fondasi();
+        $ruang = $data['ruang_operasional'];
+        $url = route('api.v1.tugas-pengawas-ujian.status', $ruang);
+        $this->withToken($this->token($data['akun_pengawas']));
+
+        $this->patchJson($url, ['aksi' => 'mulai'])->assertOk();
+        $this->patchJson($url, ['aksi' => 'selesai'])
+            ->assertUnprocessable()
+            ->assertJsonPath('errors.aksi.0', 'Ruang belum masuk waktu pelaksanaan ujian.');
+
+        $this->travelTo(now()->setTime(8, 0));
+        $data['peserta']->update(['status_kehadiran_ujian' => 'terlambat']);
+        $alasan = 'Masih ada 1 peserta hadir yang belum mulai dan waktu ujian masih terbuka.';
+        $this->getJson(route('api.v1.tugas-pengawas-ujian.show', $ruang))
+            ->assertOk()
+            ->assertJsonPath('data.alasan_belum_bisa_selesai', $alasan)
+            ->assertJsonPath('data.token_ujian.kode', $data['paket']->token);
+        $this->patchJson($url, ['aksi' => 'selesai'])
+            ->assertUnprocessable()
+            ->assertJsonPath('errors.aksi.0', $alasan);
+        $this->assertSame('berlangsung', $ruang->fresh()->status);
+        $this->assertNull($ruang->fresh()->waktu_selesai_aktual);
+
+        $this->travelTo(now()->setTime(9, 0, 1));
+        $this->patchJson($url, ['aksi' => 'selesai'])
+            ->assertOk()
+            ->assertJsonPath('data.ruang.status', 'selesai');
+        $this->assertSame('aktif', $data['peserta']->fresh()->status);
+    }
+
+    public function test_daftar_tugas_memprioritaskan_hari_ini_dan_memuat_tingkat_sesi(): void
+    {
+        $this->travelTo(now()->setTime(8, 0));
+        $data = $this->fondasi();
+
+        $tambahTugas = function (string $tanggal, string $mulai, int $tingkat, string $sesi) use ($data) {
+            $jadwal = $data['jadwal']->replicate(['ujian_cbt_id']);
+            $jadwal->fill(['tanggal' => $tanggal, 'waktu_mulai' => $mulai, 'tingkat' => $tingkat, 'label_sesi' => $sesi])->save();
+
+            return PengawasRuangUjianTerpusat::create([
+                'jadwal_ujian_cbt_id' => $jadwal->id,
+                'ruang_kegiatan_ujian_cbt_id' => $data['penugasan']->ruang_kegiatan_ujian_cbt_id,
+                'pengawas_utama_pegawai_id' => $data['akun_pengawas']->pegawai_id,
+            ]);
+        };
+        $riwayat = $tambahTugas(now()->subDay()->toDateString(), '07:00', 9, 'Sesi Lalu');
+        $mendatang = $tambahTugas(now()->addDay()->toDateString(), '07:00', 8, 'Sesi Besok');
+        $pagi = $tambahTugas(now()->toDateString(), '07:00', 8, 'Sesi 1');
+        $this->withToken($this->token($data['akun_pengawas']));
+
+        foreach ([
+            ['api.v1.tugas-pengawas-ujian.index', 'data'],
+            ['api.v1.pusat-cbt', 'data.pengawas'],
+        ] as [$route, $path]) {
+            $this->getJson(route($route))
+                ->assertOk()
+                ->assertJsonPath("{$path}.ringkasan.hari_ini", 2)
+                ->assertJsonPath("{$path}.items.0.id", $pagi->id)
+                ->assertJsonPath("{$path}.items.0.kelompok_jadwal", 'hari_ini')
+                ->assertJsonPath("{$path}.items.0.tingkat", 8)
+                ->assertJsonPath("{$path}.items.0.label_sesi", 'Sesi 1')
+                ->assertJsonPath("{$path}.items.1.id", $data['penugasan']->id)
+                ->assertJsonPath("{$path}.items.2.id", $mendatang->id)
+                ->assertJsonPath("{$path}.items.2.kelompok_jadwal", 'mendatang')
+                ->assertJsonPath("{$path}.items.3.id", $riwayat->id)
+                ->assertJsonPath("{$path}.items.3.kelompok_jadwal", 'riwayat')
+                ->assertDontSee($data['paket']->token);
+        }
     }
 
     private function fondasi(): array

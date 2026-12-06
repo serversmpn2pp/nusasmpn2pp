@@ -19,6 +19,8 @@ void main() {
     expect(data.access.canManage, isTrue);
     expect(data.management?.summary.readyQuestions, 48);
     expect(data.supervisor?.tasks.single.room, 'Labor Komputer 1');
+    expect(data.supervisor?.tasks.single.levelLabel, 'Tingkat VIII');
+    expect(data.supervisor?.tasks.single.scheduleGroup, 'hari_ini');
     expect(data.student?.exams.single.startAt?.isUtc, isFalse);
   });
 
@@ -97,6 +99,9 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('Labor Komputer 1'), findsOneWidget);
+      expect(find.text('Tugas Hari Ini'), findsOneWidget);
+      expect(find.text('Tingkat VIII'), findsOneWidget);
+      expect(find.text('Sesi 1'), findsOneWidget);
       await tester.tap(find.byKey(const Key('supervisor-task-1')));
       await tester.pumpAndSettle();
       expect(find.text('Detail Pengawas Native'), findsOneWidget);
@@ -542,6 +547,9 @@ Map<String, dynamic> _response() => {
         'kegiatan': 'Simulasi Ujian Sekolah',
         'jenis_ujian': 'Simulasi',
         'mata_pelajaran': 'Matematika',
+        'tingkat': 8,
+        'label_sesi': 'Sesi 1',
+        'kelompok_jadwal': 'hari_ini',
         'tanggal': '2026-09-02',
         'waktu': '07:30 - 09:00',
         'ruang': 'Labor Komputer 1',

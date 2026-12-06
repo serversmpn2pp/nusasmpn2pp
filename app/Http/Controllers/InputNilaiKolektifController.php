@@ -76,13 +76,14 @@ class InputNilaiKolektifController extends Controller
         $alasanPilih = $alasanTerkunci->map(fn ($alasan, $id) => $komponenAsesmenKelas->has($id) ? null : $alasan);
         $komponenDipilih = $daftarKomponen->whereIn('id', $filter['komponen'] ?? [])
             ->reject(fn ($item) => $alasanPilih->get($item->id))->values();
+        $komponenIds = $komponenDipilih->pluck('id')->all();
 
         $anggota = $komponenDipilih->isEmpty() ? collect() : $this->inputNilai->ambilAnggotaKelas($kelasId)
             ->where('tahun_pelajaran_id', $tahunId)->unique('siswa_id');
         $nilaiSiswa = $anggota->isEmpty() ? collect() : NilaiSiswa::query()
-            ->whereIn('komponen_nilai_id', $komponenDipilih->modelKeys())->whereIn('siswa_id', $anggota->pluck('siswa_id'))
+            ->whereIn('komponen_nilai_id', $komponenIds)->whereIn('siswa_id', $anggota->pluck('siswa_id'))
             ->get()->groupBy('siswa_id')->map(fn ($nilai) => $nilai->keyBy('komponen_nilai_id'));
-        $selAsesmenKelas = $komponenAsesmenKelas->only($komponenDipilih->modelKeys())->map(function ($komponen) use ($anggota, $nilaiSiswa) {
+        $selAsesmenKelas = $komponenAsesmenKelas->only($komponenIds)->map(function ($komponen) use ($anggota, $nilaiSiswa) {
             $konteks = $this->nilaiPengganti->konteks($komponen, $anggota);
 
             return [

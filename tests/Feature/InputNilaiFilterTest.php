@@ -243,6 +243,24 @@ class InputNilaiFilterTest extends TestCase
         $this->capture('no-students', $response->getContent());
     }
 
+    public function test_input_kolektif_terbuka_sebelum_mata_pelajaran_dipilih(): void
+    {
+        $d = $this->data();
+        $this->actingAs($d['guru']);
+
+        foreach ([
+            ['tahun_pelajaran_id' => $d['tahun']->id, 'kelas_id' => $d['kelasA']->id, 'semester' => 'ganjil', 'urut_tanggal' => 'terbaru'],
+            [],
+        ] as $filter) {
+            $this->get(route('input-nilai.kolektif', $filter))->assertOk()
+                ->assertViewHas('penugasan', null)
+                ->assertViewHas('komponenDipilih', fn ($items) => $items->isEmpty())
+                ->assertViewHas('selAsesmenKelas', fn ($items) => $items->isEmpty())
+                ->assertSeeText('Pilih kelas dan mata pelajaran.')
+                ->assertDontSee('data-bulk-cell', false);
+        }
+    }
+
     public function test_input_kolektif_hanya_memuat_kolom_terpilih_pada_satu_penugasan_dan_semester(): void
     {
         $d = $this->data();

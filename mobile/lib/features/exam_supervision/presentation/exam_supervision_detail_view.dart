@@ -108,6 +108,11 @@ class _ExamSupervisionDetailViewState
                   room: data.room,
                   capabilities: data.capabilities,
                   busy: _busy,
+                  finishBlockReason: data.finishBlockReason,
+                  attendanceWindowMessage:
+                      data.capabilities.changeAttendance && !data.attendanceOpen
+                      ? data.attendanceWindowMessage ?? 'Presensi belum dibuka.'
+                      : null,
                   onStart: () => _changeRoomStatus(data, 'mulai'),
                   onFinish: () => _changeRoomStatus(data, 'selesai'),
                   onNotes: () => _editNotes(data),
@@ -133,6 +138,7 @@ class _ExamSupervisionDetailViewState
                     child: _ParticipantCard(
                       participant: participant,
                       capabilities: data.capabilities,
+                      attendanceOpen: data.attendanceOpen,
                       busy: _busy,
                       onAttendance: () => _editAttendance(data, participant),
                       onResetDevice: () => _resetDevice(data, participant),
@@ -231,24 +237,37 @@ class _ExamSupervisionDetailViewState
     ExamSupervisionDetail data,
     SupervisionParticipant participant,
   ) async {
-    final result = await showModalBottomSheet<_AttendanceResult>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder: (context) => _AttendanceSheet(
-        participant: participant,
-        options: data.attendanceOptions,
-      ),
-    );
-    if (result == null) return;
+    final _AttendanceResult? result;
+    if (data.attendanceOpen) {
+      result = await showModalBottomSheet<_AttendanceResult>(
+        context: context,
+        isScrollControlled: true,
+        useSafeArea: true,
+        builder: (context) => _AttendanceSheet(
+          participant: participant,
+          options: data.attendanceOptions,
+        ),
+      );
+    } else {
+      final confirmed = await _confirm(
+        title: 'Batalkan presensi?',
+        message: '${participant.name} dikembalikan ke status belum absen.',
+        action: 'Batalkan Presensi',
+      );
+      result = confirmed
+          ? const _AttendanceResult(status: 'belum_absen', notes: null)
+          : null;
+    }
+    final update = result;
+    if (update == null || !mounted) return;
     await _run(
       () => ref
           .read(examSupervisionActionsProvider)
           .changeAttendance(
             roomId: data.room.id,
             participantId: participant.id,
-            status: result.status,
-            notes: result.notes,
+            status: update.status,
+            notes: update.notes,
           ),
       'Presensi ${participant.name} diperbarui.',
     );
@@ -647,6 +666,8 @@ class _RoomActions extends StatelessWidget {
     required this.room,
     required this.capabilities,
     required this.busy,
+    required this.finishBlockReason,
+    required this.attendanceWindowMessage,
     required this.onStart,
     required this.onFinish,
     required this.onNotes,
@@ -655,6 +676,8 @@ class _RoomActions extends StatelessWidget {
   final SupervisionRoom room;
   final SupervisionCapabilities capabilities;
   final bool busy;
+  final String? finishBlockReason;
+  final String? attendanceWindowMessage;
   final VoidCallback onStart;
   final VoidCallback onFinish;
   final VoidCallback onNotes;
@@ -709,7 +732,9 @@ class _RoomActions extends StatelessWidget {
                   style: FilledButton.styleFrom(
                     backgroundColor: NusaColors.success,
                   ),
-                  onPressed: busy ? null : onFinish,
+                  onPressed: busy || finishBlockReason != null
+                      ? null
+                      : onFinish,
                   icon: const Icon(Icons.task_alt_rounded),
                   label: const Text('Selesaikan'),
                 ),
@@ -719,7 +744,7 @@ class _RoomActions extends StatelessWidget {
                 icon: const Icon(Icons.description_outlined),
                 label: const Text('Catatan Ruang'),
               ),
-              if (capabilities.changeAttendance)
+              if (capabilities.openAttendanceScanner)
                 OutlinedButton.icon(
                   key: const Key('supervision-open-attendance'),
                   onPressed: busy
@@ -730,6 +755,14 @@ class _RoomActions extends StatelessWidget {
                 ),
             ],
           ),
+          if (finishBlockReason case final reason?) ...[
+            const SizedBox(height: 10),
+            _Notice(icon: Icons.lock_outline_rounded, message: reason),
+          ],
+          if (attendanceWindowMessage case final message?) ...[
+            const SizedBox(height: 10),
+            _Notice(icon: Icons.schedule_rounded, message: message),
+          ],
         ],
       ),
     ),
@@ -924,6 +957,7 @@ class _ParticipantCard extends StatelessWidget {
   const _ParticipantCard({
     required this.participant,
     required this.capabilities,
+    required this.attendanceOpen,
     required this.busy,
     required this.onAttendance,
     required this.onResetDevice,
@@ -932,6 +966,7 @@ class _ParticipantCard extends StatelessWidget {
 
   final SupervisionParticipant participant;
   final SupervisionCapabilities capabilities;
+  final bool attendanceOpen;
   final bool busy;
   final VoidCallback onAttendance;
   final VoidCallback onResetDevice;
@@ -940,6 +975,11 @@ class _ParticipantCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final blocked = participant.status == 'terblokir';
+    final canChangeAttendance =
+        capabilities.changeAttendance &&
+        (attendanceOpen || participant.attendance != 'belum_absen');
+    final canResetDevice = capabilities.resetDevice && participant.deviceBound;
+    final canUnlock = capabilities.unlockSafeMode && blocked;
     return Card(
       key: Key('supervision-participant-${participant.id}'),
       child: Padding(
@@ -989,7 +1029,9 @@ class _ParticipantCard extends StatelessWidget {
                   ),
                 ),
                 PopupMenuButton<String>(
-                  enabled: !busy,
+                  enabled:
+                      !busy &&
+                      (canChangeAttendance || canResetDevice || canUnlock),
                   tooltip: 'Tindakan peserta',
                   onSelected: (value) {
                     if (value == 'attendance') onAttendance();
@@ -997,16 +1039,20 @@ class _ParticipantCard extends StatelessWidget {
                     if (value == 'unlock') onUnlock();
                   },
                   itemBuilder: (context) => [
-                    if (capabilities.changeAttendance)
-                      const PopupMenuItem(
+                    if (canChangeAttendance)
+                      PopupMenuItem(
                         value: 'attendance',
                         child: ListTile(
-                          leading: Icon(Icons.fact_check_outlined),
-                          title: Text('Ubah presensi'),
+                          leading: const Icon(Icons.fact_check_outlined),
+                          title: Text(
+                            attendanceOpen
+                                ? 'Ubah presensi'
+                                : 'Batalkan presensi',
+                          ),
                           contentPadding: EdgeInsets.zero,
                         ),
                       ),
-                    if (capabilities.resetDevice && participant.deviceBound)
+                    if (canResetDevice)
                       const PopupMenuItem(
                         value: 'device',
                         child: ListTile(
@@ -1015,7 +1061,7 @@ class _ParticipantCard extends StatelessWidget {
                           contentPadding: EdgeInsets.zero,
                         ),
                       ),
-                    if (capabilities.unlockSafeMode && blocked)
+                    if (canUnlock)
                       const PopupMenuItem(
                         value: 'unlock',
                         child: ListTile(

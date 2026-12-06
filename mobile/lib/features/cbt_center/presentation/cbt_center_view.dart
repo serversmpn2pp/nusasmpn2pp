@@ -708,8 +708,22 @@ class _SupervisorSection extends StatelessWidget {
           message: 'Penugasan ruang ujian akan tampil di sini.',
         )
       else
-        ...data.tasks.map(
-          (task) => Padding(
+        for (final (index, task) in data.tasks.indexed) ...[
+          if (index == 0 ||
+              data.tasks[index - 1].scheduleGroup != task.scheduleGroup)
+            if (_groupLabel(task.scheduleGroup) case final label?)
+              Padding(
+                padding: const EdgeInsets.only(top: 4, bottom: 7),
+                child: Text(
+                  label,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    color: NusaColors.primaryDark,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+          Padding(
             padding: const EdgeInsets.only(bottom: 9),
             child: _SupervisorTaskCard(
               task: task,
@@ -719,7 +733,7 @@ class _SupervisorSection extends StatelessWidget {
                   : null,
             ),
           ),
-        ),
+        ],
       if (!data.nativeOperations) ...[
         const SizedBox(height: 2),
         const _ScopeNotice(
@@ -728,6 +742,14 @@ class _SupervisorSection extends StatelessWidget {
       ],
     ],
   );
+
+  static String? _groupLabel(String? group) => switch (group) {
+    'hari_ini' => 'Tugas Hari Ini',
+    'mendatang' => 'Jadwal Mendatang',
+    'riwayat' => 'Riwayat Penugasan',
+    'belum_terjadwal' => 'Belum Terjadwal',
+    _ => null,
+  };
 }
 
 class _SupervisorTaskCard extends StatelessWidget {
@@ -774,6 +796,13 @@ class _SupervisorTaskCard extends StatelessWidget {
               spacing: 12,
               runSpacing: 7,
               children: [
+                if (task.levelLabel case final level?)
+                  _InlineInfo(icon: Icons.school_outlined, text: level),
+                if (task.session?.isNotEmpty == true)
+                  _InlineInfo(
+                    icon: Icons.event_note_outlined,
+                    text: task.session!,
+                  ),
                 _InlineInfo(
                   icon: Icons.calendar_today_rounded,
                   text: _dateLabel(task.date),

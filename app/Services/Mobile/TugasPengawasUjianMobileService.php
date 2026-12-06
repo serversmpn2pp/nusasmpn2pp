@@ -7,8 +7,11 @@ use App\Models\PengawasRuangUjianTerpusat;
 use App\Models\Pengguna;
 use App\Models\PesertaUjianCbt;
 use App\Models\RuangUjianCbt;
+use App\Services\Cbt\BatasWaktuPesertaUjianCbtService;
+use App\Services\Cbt\JendelaPresensiUjianCbt;
 use App\Services\Cbt\KeamananUjianService;
 use App\Services\Cbt\NotifikasiUjianTerpusatService;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -16,7 +19,11 @@ use Illuminate\Validation\ValidationException;
 
 class TugasPengawasUjianMobileService
 {
-    public function __construct(private NotifikasiUjianTerpusatService $notifikasi) {}
+    public function __construct(
+        private NotifikasiUjianTerpusatService $notifikasi,
+        private JendelaPresensiUjianCbt $jendelaPresensi,
+        private BatasWaktuPesertaUjianCbtService $batasWaktu,
+    ) {}
 
     public function daftar(Pengguna $pengguna): array
     {
@@ -41,9 +48,12 @@ class TugasPengawasUjianMobileService
             ->get()
             ->keyBy(fn (RuangUjianCbt $item) => $item->jadwal_ujian_cbt_id.'-'.$item->ruang_kegiatan_ujian_cbt_id);
 
-        $items = $tugas->map(function (PengawasRuangUjianTerpusat $tugas) use ($pengguna, $ruang) {
+        $hariIni = now()->toDateString();
+        $urutanKelompok = array_flip(['hari_ini', 'mendatang', 'riwayat', 'belum_terjadwal']);
+        $items = $tugas->map(function (PengawasRuangUjianTerpusat $tugas) use ($pengguna, $ruang, $hariIni) {
             $jadwal = $tugas->jadwalUjianCbt;
             $operasional = $ruang->get($tugas->jadwal_ujian_cbt_id.'-'.$tugas->ruang_kegiatan_ujian_cbt_id);
+            $tanggal = $jadwal?->tanggal?->toDateString();
 
             return [
                 'id' => (int) $tugas->id,
@@ -52,8 +62,16 @@ class TugasPengawasUjianMobileService
                 'kegiatan' => $jadwal?->kegiatanUjianCbt?->nama ?? 'Ujian Terpusat',
                 'jenis_ujian' => $jadwal?->kegiatanUjianCbt?->jenisUjianCbt?->nama,
                 'mata_pelajaran' => $jadwal?->mataPelajaran?->nama ?? 'Mata pelajaran belum ditentukan',
-                'tanggal' => $jadwal?->tanggal?->toDateString(),
+                'tingkat' => $jadwal?->tingkat,
+                'tanggal' => $tanggal,
                 'waktu' => $jadwal?->labelWaktu(),
+                'label_sesi' => $jadwal?->label_sesi,
+                'kelompok_jadwal' => match (true) {
+                    $tanggal === null => 'belum_terjadwal',
+                    $tanggal === $hariIni => 'hari_ini',
+                    $tanggal > $hariIni => 'mendatang',
+                    default => 'riwayat',
+                },
                 'ruang' => $tugas->ruangKegiatanUjianCbt?->nama ?? 'Ruang belum ditentukan',
                 'peran' => (int) $tugas->pengawas_utama_pegawai_id === (int) $pengguna->pegawai_id
                     ? 'Pengawas utama'
@@ -64,17 +82,20 @@ class TugasPengawasUjianMobileService
                 'label_status_bukti' => $operasional?->labelStatusBukti() ?? 'Ruang belum disiapkan',
                 'jumlah_peserta' => (int) ($operasional?->peserta_ujian_cbt_count ?? 0),
             ];
-        })->sortBy(fn (array $item) => sprintf(
-            '%s %s %s',
-            $item['tanggal'] ?? '9999-12-31',
-            $item['waktu'] ?? '99:99',
-            $item['ruang'],
-        ))->values();
+        })->sortBy([
+            fn (array $a, array $b) => $urutanKelompok[$a['kelompok_jadwal']] <=> $urutanKelompok[$b['kelompok_jadwal']],
+            fn (array $a, array $b) => $a['kelompok_jadwal'] === 'riwayat'
+                ? $b['tanggal'] <=> $a['tanggal']
+                : $a['tanggal'] <=> $b['tanggal'],
+            ['waktu', 'asc'],
+            ['ruang', 'asc'],
+            ['id', 'asc'],
+        ])->values();
 
         return [
             'ringkasan' => [
                 'jumlah' => $items->count(),
-                'hari_ini' => $items->where('tanggal', now()->toDateString())->count(),
+                'hari_ini' => $items->where('kelompok_jadwal', 'hari_ini')->count(),
                 'berlangsung' => $items->where('status', 'berlangsung')->count(),
                 'perlu_bukti' => $items->whereIn('status_bukti', [
                     'belum_diunggah',
@@ -107,6 +128,8 @@ class TugasPengawasUjianMobileService
         ]);
 
         $bolehMengelola = $this->bolehMengelola($pengguna, $ruang);
+        $bolehMengubahKehadiran = $bolehMengelola && $ruang->status !== 'selesai';
+        $jendelaPresensi = $this->jendelaPresensi->status($ruang);
         $buktiTerkunci = in_array($ruang->status_bukti, ['menunggu_pemeriksaan', 'valid'], true);
         $peserta = $ruang->pesertaUjianCbt
             ->sortBy(fn (PesertaUjianCbt $item) => sprintf(
@@ -120,6 +143,14 @@ class TugasPengawasUjianMobileService
             'ruang' => $this->ringkasRuang($pengguna, $ruang),
             'token_ujian' => $sertakanToken ? $this->tokenPaketRuang($pengguna, $ruang) : null,
             'ringkasan' => $this->ringkasanPeserta($peserta),
+            'jendela_presensi' => [
+                'dibuka' => $jendelaPresensi['dibuka'],
+                'dibuka_pada' => $jendelaPresensi['dibuka_pada']?->toIso8601String(),
+                'pesan' => $jendelaPresensi['pesan'],
+            ],
+            'alasan_belum_bisa_selesai' => $bolehMengelola && $ruang->status === 'berlangsung'
+                ? $this->alasanBelumBisaSelesai($ruang, $peserta)
+                : null,
             'status_kehadiran' => collect(PesertaUjianCbt::DAFTAR_STATUS_KEHADIRAN)
                 ->map(fn (string $label, string $kode) => ['kode' => $kode, 'label' => $label])
                 ->values(),
@@ -137,7 +168,8 @@ class TugasPengawasUjianMobileService
             ])->values(),
             'kemampuan' => [
                 'mengelola_ruang' => $bolehMengelola,
-                'mengubah_kehadiran' => $bolehMengelola && $ruang->status !== 'selesai',
+                'mengubah_kehadiran' => $bolehMengubahKehadiran,
+                'membuka_scan_kehadiran' => $bolehMengubahKehadiran && $pengguna->memilikiIzin(['cbt.presensi', 'cbt.kelola']),
                 'mereset_perangkat' => $bolehMengelola && $ruang->status !== 'selesai',
                 'membuka_mode_aman' => $bolehMengelola && $ruang->status !== 'selesai',
                 'mengubah_bukti' => $bolehMengelola && ! $buktiTerkunci,
@@ -167,13 +199,13 @@ class TugasPengawasUjianMobileService
                 return;
             }
 
-            $masihMengerjakan = $terkunci->pesertaUjianCbt()
-                ->whereIn('status', ['sedang_mengerjakan', 'terblokir'])
-                ->exists();
-            if ($masihMengerjakan) {
-                throw ValidationException::withMessages([
-                    'aksi' => 'Masih ada peserta yang mengerjakan atau ditahan Mode Aman.',
-                ]);
+            if ($terkunci->status === 'selesai') {
+                return;
+            }
+
+            $alasan = $this->alasanBelumBisaSelesai($terkunci, $terkunci->pesertaUjianCbt);
+            if ($alasan !== null) {
+                throw ValidationException::withMessages(['aksi' => $alasan]);
             }
 
             $terkunci->update([
@@ -186,6 +218,37 @@ class TugasPengawasUjianMobileService
         });
 
         return $this->detail($pengguna, $ruang->fresh());
+    }
+
+    private function alasanBelumBisaSelesai(RuangUjianCbt $ruang, Collection $peserta): ?string
+    {
+        if ($ruang->status !== 'berlangsung') {
+            return 'Ruang belum dimulai.';
+        }
+
+        if ($peserta->contains(fn (PesertaUjianCbt $item) => in_array($item->status, ['sedang_mengerjakan', 'terblokir'], true))) {
+            return 'Masih ada peserta yang mengerjakan atau ditahan Mode Aman.';
+        }
+
+        $sekarang = now();
+        $waktuMulai = $this->jendelaPresensi->status($ruang, $sekarang)['waktu_mulai'];
+        if ($waktuMulai?->gt($sekarang)) {
+            return 'Ruang belum masuk waktu pelaksanaan ujian.';
+        }
+
+        $menunggu = $peserta->filter(fn (PesertaUjianCbt $item) => $item->status === 'aktif'
+            && in_array($item->status_kehadiran_ujian, ['hadir', 'terlambat'], true)
+            && $item->status_susulan !== PesertaUjianCbt::TANPA_SUSULAN_CBT
+            && ! $item->susulanDijadwalkan())
+            ->loadMissing(['ujianCbt', 'sesiUjianCbt']);
+
+        $jumlah = $menunggu->filter(function (PesertaUjianCbt $item) use ($sekarang) {
+            $batas = $this->batasWaktu->batasAkses($item);
+
+            return ! $batas || $sekarang->lte($batas);
+        })->count();
+
+        return $jumlah > 0 ? "Masih ada {$jumlah} peserta hadir yang belum mulai dan waktu ujian masih terbuka." : null;
     }
 
     public function simpanCatatan(Pengguna $pengguna, RuangUjianCbt $ruang, array $data): array
@@ -206,6 +269,11 @@ class TugasPengawasUjianMobileService
         $this->pastikanBolehMengelola($pengguna, $ruang);
         $this->pastikanPesertaMilikRuang($ruang, $peserta);
         abort_if($ruang->status === 'selesai', 422, 'Presensi ruang yang sudah selesai tidak dapat diubah.');
+
+        $jendelaPresensi = $this->jendelaPresensi->status($ruang);
+        if ($status !== 'belum_absen' && ! $jendelaPresensi['dibuka']) {
+            throw ValidationException::withMessages(['status' => $jendelaPresensi['pesan']]);
+        }
 
         DB::transaction(function () use ($pengguna, $peserta, $status, $catatan) {
             $terkunci = PesertaUjianCbt::query()->lockForUpdate()->findOrFail($peserta->id);

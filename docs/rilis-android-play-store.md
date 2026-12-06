@@ -4,7 +4,37 @@ Upload key dibuat dan disimpan oleh pengelola sekolah pada komputer pengembang,
 bukan server Laravel. Kunci tersebut berbeda dari service-account Firebase.
 Jangan memasukkan keystore, password, atau `key.properties` ke Git/chat.
 
-## AAB terbaru: 1.0.10+11, 24 November 2026
+## AAB terbaru: 1.0.11+12, 7 Desember 2026
+
+Nama rilis: **1.0.11 (12)**. File distribusi:
+[app-release-1.0.11-12.aab](D:/nusasmpn2pp/mobile/build/releases/app-release-1.0.11-12.aab).
+Ukuran: **99.597.225 byte**. Salinan distribusi identik dengan hasil build
+`mobile/build/app/outputs/bundle/release/app-release.aab`. AAB 1.0.10 tetap
+disimpan dengan checksum yang sama.
+
+SHA-256:
+
+```text
+9ee9f8749858bfd791a25d87f5a1e5dd051ded66530c0f17be0acdb6385a58cf
+```
+
+- [Catatan Play Console](catatan-rilis-1.0.11.txt): token per paket untuk
+  pengawas yang ditugaskan, tugas hari ini di atas dengan tingkat dan sesi,
+  penyamaan waktu buka presensi, serta penguncian tombol Selesaikan ruang.
+- Build `APP_ENV=production` menggunakan API HTTPS sekolah. Manifest:
+  `id.sch.smpn2padangpanjang.nusa`, versi **1.0.11 (12)**, min SDK 24,
+  target SDK 36. Sertifikat upload cocok dengan 1.0.10.
+- **985 tes Flutter** dan **83 tes API CBT** (1.138 assertion) lulus;
+  analyzer bersih. Bundletool, verifikasi JAR, 14 ELF 64-bit, dan ZIP
+  alignment 16 KB pada APK diagnostik lulus. APK diagnostik bukan rilis.
+
+Log artefak tersedia di `mobile/build/aab-validation-1.0.11-12/`.
+Perbarui backend pengawas dan pusat CBT terlebih dahulu, termasuk endpoint
+token detail ruang jika belum terpasang. Perubahan ini tidak menambah migrasi
+database. Uji di HP siswa dan pengawas melalui pengujian internal sebelum
+rilis. Belum diunggah ke Play Console atau diterapkan di server sekolah.
+
+## Riwayat AAB: 1.0.10+11, 24 November 2026
 
 Nama rilis: **1.0.10 (11)**. File distribusi:
 [app-release-1.0.10-11.aab](D:/nusasmpn2pp/mobile/build/releases/app-release-1.0.10-11.aab).
