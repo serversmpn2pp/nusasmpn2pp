@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Services\Monitoring\CacheMonitoringTv;
 use App\Services\Monitoring\MonitoringUjianTvService;
+use App\Services\Monitoring\StatistikUjianTvService;
 use Illuminate\Http\Request;
 
 class MonitoringUjianTvController extends Controller
@@ -13,15 +14,20 @@ class MonitoringUjianTvController extends Controller
         return view('monitoring-ujian-tv.index');
     }
 
-    public function data(Request $request, MonitoringUjianTvService $service)
+    public function data(Request $request, MonitoringUjianTvService $service, StatistikUjianTvService $statistik)
     {
         $data = $request->validate([
-            'mode' => ['nullable', 'in:aktif'],
-            'jadwal_id' => ['prohibited_if:mode,aktif', 'nullable', 'integer', 'min:1'],
-            'sesi_id' => ['prohibited_if:mode,aktif', 'nullable', 'integer', 'min:1'],
+            'mode' => ['nullable', 'in:aktif,statistik'],
+            'jadwal_id' => ['prohibited_if:mode,aktif,statistik', 'nullable', 'integer', 'min:1'],
+            'sesi_id' => ['prohibited_if:mode,aktif,statistik', 'nullable', 'integer', 'min:1'],
             'ruang_id' => ['prohibited_unless:mode,aktif', 'nullable', 'integer', 'min:1'],
+            'ujian_nilai' => ['prohibited_unless:mode,statistik', 'nullable', 'string', 'regex:/\A[a-f0-9]{64}\z/'],
         ]);
         $kegiatanId = (int) $request->attributes->get('monitor_tv')->kegiatan_ujian_cbt_id;
+
+        if (($data['mode'] ?? null) === 'statistik') {
+            return response()->json($statistik->bangun($service->kegiatan($kegiatanId), $data['ujian_nilai'] ?? null));
+        }
 
         if (($data['mode'] ?? null) === 'aktif') {
             $kegiatan = $service->kegiatan($kegiatanId);

@@ -32,17 +32,8 @@ class RekapHasilUjianCbtService
             ->map(fn ($id) => (int) $id)
             ->unique()
             ->values();
-        $soalUjian = $this->ambilSoalUjian($ujianCbt);
+        [$soalUjian, $soalOtomatisIds, $soalManualIds, $bobotTotal] = $this->petaSoal($ujianCbt);
         $jumlahSoalTampil = $soalUjian->count();
-        $bobotTotal = round($soalUjian->sum(fn ($item) => (float) $item->bobot), 2);
-        $soalOtomatisIds = $soalUjian
-            ->filter(fn ($item) => in_array($item->soalCbt?->jenis_soal, KoreksiOtomatisCbtService::JENIS_OTOMATIS, true))
-            ->pluck('id')
-            ->all();
-        $soalManualIds = $soalUjian
-            ->reject(fn ($item) => in_array($item->soalCbt?->jenis_soal, KoreksiOtomatisCbtService::JENIS_OTOMATIS, true))
-            ->pluck('id')
-            ->all();
 
         $kelasPeserta = $ujianCbt->kelasUjianCbt
             ->filter(fn ($item) => $kelasIds->contains((int) $item->kelas_id))
@@ -110,6 +101,29 @@ class RekapHasilUjianCbtService
         ];
     }
 
+    public function untukStatistik(UjianCbt $ujianCbt): Collection
+    {
+        [, $otomatisIds, $manualIds, $bobotTotal] = $this->petaSoal($ujianCbt);
+        $peserta = $ujianCbt->pesertaUjianCbt()
+            ->where('status', '!=', 'nonaktif')
+            ->whereHas('kelasUjianCbt', fn ($query) => $query->where('ujian_cbt_id', $ujianCbt->id)->whereHas('kelas'))
+            ->select(['id', 'kelas_ujian_cbt_id', 'status', 'status_kehadiran_ujian', 'status_susulan', 'waktu_mulai'])
+            ->with('kelasUjianCbt:id,kelas_id', 'kelasUjianCbt.kelas:id,nama')
+            ->withCount([
+                'jawabanPesertaUjianCbt as otomatis_dikoreksi' => fn ($query) => $query->whereIn('soal_ujian_cbt_id', $otomatisIds)->whereNotNull('skor'),
+                'jawabanPesertaUjianCbt as manual_menunggu' => fn ($query) => $query->whereIn('soal_ujian_cbt_id', $manualIds)->whereNotNull('jawaban')->whereNull('skor'),
+            ])
+            ->withSum('jawabanPesertaUjianCbt as skor_total', 'skor')
+            ->get();
+
+        // Statistik tidak memuat identitas siswa, naskah, atau isi jawaban.
+        return $peserta->map(fn (PesertaUjianCbt $item) => [
+            'peserta' => $item,
+            ...$this->penilaianPeserta($item, (float) $item->skor_total, $bobotTotal, $ujianCbt->kkm,
+                count($otomatisIds) - (int) $item->otomatis_dikoreksi, (int) $item->manual_menunggu),
+        ]);
+    }
+
     private function susunRekapPeserta(
         PesertaUjianCbt $peserta,
         Collection $soalUjian,
@@ -122,26 +136,12 @@ class RekapHasilUjianCbtService
         $jawabanTersimpan = $jawaban->filter(fn ($item) => ! is_null($item->jawaban))->count();
         $jawabanDikoreksi = $jawaban->filter(fn ($item) => ! is_null($item->skor))->count();
         $benar = $jawaban->filter(fn ($item) => $item->benar === true)->count();
-        $skorTotal = round($jawaban->sum(fn ($item) => (float) ($item->skor ?? 0)), 2);
-        $nilaiTersedia = $peserta->status === 'selesai' && ! $peserta->menungguPenyelesaianSusulan();
-        $nilai = $nilaiTersedia && $bobotTotal > 0
-            ? round(($skorTotal / $bobotTotal) * 100, 2)
-            : null;
-
         $belumDikoreksiOtomatis = collect($soalOtomatisIds)
             ->filter(fn ($id) => ! $jawaban->has($id) || is_null($jawaban[$id]->skor))
             ->count();
         $perluKoreksiManual = collect($soalManualIds)
             ->filter(fn ($id) => $jawaban->has($id) && ! is_null($jawaban[$id]->jawaban) && is_null($jawaban[$id]->skor))
             ->count();
-        $belumJawab = max(0, $soalUjian->count() - $jawabanTersimpan);
-        $status = $this->statusHasil(
-            $peserta,
-            $nilai,
-            $kkm,
-            $belumDikoreksiOtomatis,
-            $perluKoreksiManual,
-        );
 
         return [
             'peserta' => $peserta,
@@ -149,13 +149,31 @@ class RekapHasilUjianCbtService
             'jawaban_dikoreksi' => $jawabanDikoreksi,
             'benar' => $benar,
             'salah' => max(0, $jawabanDikoreksi - $benar),
-            'belum_jawab' => $belumJawab,
+            'belum_jawab' => max(0, $soalUjian->count() - $jawabanTersimpan),
             'belum_dikoreksi_otomatis' => $belumDikoreksiOtomatis,
             'perlu_koreksi_manual' => $perluKoreksiManual,
+            ...$this->penilaianPeserta($peserta, $jawaban->sum(fn ($item) => (float) ($item->skor ?? 0)),
+                $bobotTotal, $kkm, $belumDikoreksiOtomatis, $perluKoreksiManual),
+        ];
+    }
+
+    private function penilaianPeserta(
+        PesertaUjianCbt $peserta,
+        float $skorTotal,
+        float $bobotTotal,
+        ?int $kkm,
+        int $belumDikoreksiOtomatis,
+        int $perluKoreksiManual,
+    ): array {
+        $skorTotal = round($skorTotal, 2);
+        $nilaiTersedia = $peserta->status === 'selesai' && ! $peserta->menungguPenyelesaianSusulan();
+        $nilai = $nilaiTersedia && $bobotTotal > 0 ? round(($skorTotal / $bobotTotal) * 100, 2) : null;
+
+        return [
             'skor_total' => $skorTotal,
             'nilai' => $nilai,
             'nilai_tersedia' => $nilaiTersedia,
-            ...$status,
+            ...$this->statusHasil($peserta, $nilai, $kkm, $belumDikoreksiOtomatis, $perluKoreksiManual),
         ];
     }
 
@@ -273,13 +291,16 @@ class RekapHasilUjianCbtService
         ];
     }
 
-    private function ambilSoalUjian(UjianCbt $ujianCbt): Collection
+    private function petaSoal(UjianCbt $ujianCbt): array
     {
-        return $ujianCbt->soalUjianCbt()
-            ->with('soalCbt')
-            ->get()
+        $soal = $ujianCbt->soalUjianCbt()
+            ->with('soalCbt:id,jenis_soal')
+            ->get(['id', 'soal_cbt_id', 'nomor_urut', 'bobot'])
             ->sortBy(fn (SoalUjianCbt $item) => sprintf('%05d|%08d', $item->nomor_urut ?? 9999, $item->id))
             ->values()
             ->take($ujianCbt->jumlah_soal);
+        [$otomatis, $manual] = $soal->partition(fn ($item) => in_array($item->soalCbt?->jenis_soal, KoreksiOtomatisCbtService::JENIS_OTOMATIS, true));
+
+        return [$soal, $otomatis->pluck('id')->all(), $manual->pluck('id')->all(), round($soal->sum(fn ($item) => (float) $item->bobot), 2)];
     }
 }

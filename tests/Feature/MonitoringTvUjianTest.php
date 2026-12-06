@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\AktivitasKeamananUjianCbt;
 use App\Models\AnggotaKelas;
+use App\Models\GuruMataPelajaran;
 use App\Models\JadwalUjianCbt;
 use App\Models\JawabanPesertaUjianCbt;
 use App\Models\JenisUjianCbt;
@@ -13,6 +14,7 @@ use App\Models\KelasUjianCbt;
 use App\Models\MataPelajaran;
 use App\Models\Pegawai;
 use App\Models\Pengguna;
+use App\Models\Peran;
 use App\Models\PerangkatMonitoring;
 use App\Models\PesertaUjianCbt;
 use App\Models\RuangUjianCbt;
@@ -282,6 +284,131 @@ class MonitoringTvUjianTest extends TestCase
             ->assertJsonCount(2, 'rincian.peserta');
     }
 
+    public function test_statistik_hanya_setelah_slot_berakhir_dan_menghitung_nilai_siap_per_tingkat_dan_kelas(): void
+    {
+        config(['cache.default' => 'database', 'cache.stores.database' => ['driver' => 'database', 'table' => 'cache']]);
+        $d = $this->fondasi(11, namaMapel: 'Bahasa Indonesia');
+        $ix = $this->fondasi(20, $d['kegiatan'], tingkat: 9, namaMapel: 'Bahasa Indonesia');
+        $ix['ujian']->update(['status' => 'selesai', 'hasil_difinalisasi_pada' => now()]);
+        $d['ujian']->update(['kkm' => 75]);
+        $d['soal'][2]->soalCbt->update(['jenis_soal' => 'uraian']);
+        $kelasB = $this->pindahKelasStatistik($d, 'VIII.B', [2, 3, 4]);
+        foreach ([0, 60, 75, 85, 95, 100, 100, 70, 90] as $i => $nilai) {
+            $this->beriNilaiStatistik($d, $i, $nilai, $i === 7);
+        }
+        foreach (['IX.B', 'IX.C', 'IX.D', 'IX.E'] as $i => $nama) {
+            $this->pindahKelasStatistik($ix, $nama, range(($i + 1) * 4, ($i + 2) * 4 - 1));
+        }
+        foreach ([55, 65, 75, 85, 95, 100, 99, 92, 60, 64, 70, 86, 56, 77, 89, 100, 78, 80, 84, 91] as $i => $nilai) {
+            $this->beriNilaiStatistik($ix, $i, $nilai);
+        }
+        $d['peserta'][8]->update(['status_susulan' => 'menunggu_jadwal']);
+        $d['peserta'][9]->update(['status' => 'sedang_mengerjakan', 'waktu_mulai' => now()->subHour(), 'waktu_tambahan_sampai' => now()->setTime(9, 20)]);
+        $d['peserta'][10]->update(['status' => 'nonaktif']);
+        $this->perangkat($d);
+        $url = route('monitoring-ujian-tv.data', ['mode' => 'statistik']);
+        $paket = route('ujian-cbt.hasil.index', $d['ujian']);
+
+        $this->getJson($url)->assertOk()->assertJsonPath('ujian', null)->assertJsonCount(0, 'tingkat');
+        $this->get($paket)->assertRedirect(route('login'));
+        $this->travelTo(now()->setTime(9, 0));
+        $sebelum = DB::table('peserta_ujian_cbt')->orderBy('id')->get()->toJson();
+
+        DB::enableQueryLog();
+        DB::flushQueryLog();
+        $res = $this->getJson($url)->assertOk();
+        $this->assertLessThanOrEqual(23, count(DB::getQueryLog()), 'Statistik tidak boleh menjalankan kueri per siswa.');
+        DB::disableQueryLog();
+        $res->assertJsonCount(1, 'pilihan_ujian')->assertJsonCount(2, 'tingkat')
+            ->assertJsonPath('ujian.nama', 'Bahasa Indonesia')
+            ->assertJsonPath('tingkat.0.tingkat', 8)->assertJsonPath('tingkat.0.final', false)
+            ->assertJsonPath('tingkat.1.tingkat', 9)->assertJsonPath('tingkat.1.final', true)
+            ->assertJsonCount(5, 'tingkat.1.kelas')
+            ->assertJsonPath('tingkat.0.ringkasan.peserta', 10)
+            ->assertJsonPath('tingkat.0.ringkasan.nilai_siap', 7)
+            ->assertJsonPath('tingkat.0.ringkasan.menunggu_koreksi', 1)
+            ->assertJsonPath('tingkat.0.ringkasan.menunggu_susulan', 1)
+            ->assertJsonPath('tingkat.0.ringkasan.belum_ada_nilai', 1)
+            ->assertJsonPath('tingkat.0.ringkasan.rata_rata', 73.57)
+            ->assertJsonPath('tingkat.0.ringkasan.tertinggi', 100)
+            ->assertJsonPath('tingkat.0.ringkasan.terendah', 0)
+            ->assertJsonPath('tingkat.0.ringkasan.tuntas', 5)
+            ->assertJsonPath('tingkat.0.ringkasan.sebaran', ['bawah60' => 1, 'bawah75' => 1, 'bawah85' => 1, 'bawah95' => 1, 'hingga100' => 3])
+            ->assertJsonPath('tingkat.0.kelas.1.id', $kelasB->id)->assertJsonPath('tingkat.0.kelas.1.ringkasan.rata_rata', 85);
+        foreach (['Siswa Uji Monitoring', 'PERTANYAAN-RAHASIA', 'TOKEN-RAHASIA', 'JAWABAN-NILAI-RAHASIA', '"skor_total"', '"peserta_id"', '"nisn"'] as $privat) {
+            $res->assertDontSee($privat);
+        }
+        $this->assertSame($sebelum, DB::table('peserta_ujian_cbt')->orderBy('id')->get()->toJson());
+
+        if (getenv('NUSA_CAPTURE_EXAM_TV')) {
+            $folder = storage_path('framework/testing/exam-tv');
+            File::ensureDirectoryExists($folder);
+            File::put($folder.'/statistik.json', $res->getContent());
+            $html = $this->actingAs($this->admin())->get($paket)->assertOk();
+            File::put($folder.'/hasil-statistik.html', $html->getContent());
+        }
+
+        JawabanPesertaUjianCbt::where('peserta_ujian_cbt_id', $d['peserta'][7]->id)->whereNull('skor')->update(['skor' => .7]);
+        $d['ujian']->update(['hasil_difinalisasi_pada' => now()]);
+        $this->travel(5)->seconds();
+        $this->getJson($url.'&ujian_nilai='.$res->json('ujian.id'))->assertOk()
+            ->assertJsonPath('tingkat.0.ringkasan.nilai_siap', 8)->assertJsonPath('tingkat.0.final', true);
+        $prefix = Cache::store('database')->getStore()->getPrefix();
+        $this->assertSame(1, DB::table('cache')->whereLike('key', $prefix.'monitoring-tv:v3:ujian:nilai:%')->count());
+    }
+
+    public function test_statistik_memisahkan_slot_kegiatan_dan_menahan_nilai_kelompok_sangat_kecil_di_tv(): void
+    {
+        $d = $this->fondasi(2);
+        $berikutnya = $this->fondasi(3, $d['kegiatan'], tingkat: 9);
+        $lain = $this->fondasi(3, namaMapel: 'Bahasa Indonesia');
+        $berikutnya['jadwal']->update(['waktu_mulai' => '09:00:00', 'waktu_selesai' => '10:00:00']);
+        foreach ([0, 1] as $i) {
+            $this->beriNilaiStatistik($d, $i, 100);
+        }
+        $this->travelTo(now()->setTime(9, 0));
+        $url = route('monitoring-ujian-tv.data', ['mode' => 'statistik']);
+        $this->perangkat($lain);
+        $lainId = $this->getJson($url)->assertOk()->json('ujian.id');
+
+        $this->perangkat($d);
+        $res = $this->getJson($url)->assertOk()->assertJsonCount(1, 'pilihan_ujian')
+            ->assertJsonPath('tingkat.0.ringkasan.nilai_siap', 2)->assertJsonPath('tingkat.0.ringkasan.tertinggi', null)
+            ->assertJsonPath('tingkat.0.ringkasan.sebaran', null)->assertJsonPath('tingkat.0.kelas.0.ringkasan.rata_rata', null);
+        $this->getJson($url.'&ujian_nilai='.$lainId)->assertUnprocessable();
+        $this->getJson($url.'&ruang_id='.$d['rooms'][0]->id)->assertUnprocessable();
+        $this->travelTo(now()->setTime(10, 0));
+        $this->getJson($url)->assertOk()->assertJsonCount(2, 'pilihan_ujian')->assertJsonPath('tingkat.0.tingkat', 9);
+        $this->getJson($url.'&ujian_nilai='.$res->json('ujian.id'))->assertOk()->assertJsonPath('tingkat.0.tingkat', 8);
+        $d['kegiatan']->update(['status' => 'nonaktif']);
+        $this->getJson($url)->assertNotFound();
+    }
+
+    public function test_rincian_nilai_web_hanya_memuat_kelas_diampu_dan_semua_siswa_yang_seri(): void
+    {
+        $d = $this->fondasi(4);
+        $kelasGuru = $d['peserta'][0]->kelasUjianCbt->kelas;
+        $kelasLain = $this->pindahKelasStatistik($d, 'VIII.B', [2, 3]);
+        $d['jadwal']->kelas()->sync([$kelasGuru->id, $kelasLain->id]);
+        foreach ([100, 100, 100, 0] as $i => $nilai) {
+            $this->beriNilaiStatistik($d, $i, $nilai);
+        }
+        $guru = Pegawai::create(['nama_lengkap' => 'Guru Statistik Uji', 'aktif' => true]);
+        $akun = Pengguna::create(['pegawai_id' => $guru->id, 'nama' => $guru->nama_lengkap, 'username' => 'guru.statistik', 'kata_sandi' => 'ujian-statistik-123',
+            'wajib_ganti_kata_sandi' => false, 'peran' => 'pegawai', 'aktif' => true]);
+        $akun->daftarPeran()->sync([Peran::where('kode', 'guru_mapel')->value('id')]);
+        GuruMataPelajaran::create(['pegawai_id' => $guru->id, 'kelas_id' => $kelasGuru->id, 'tahun_pelajaran_id' => $kelasGuru->tahun_pelajaran_id,
+            'mata_pelajaran_id' => $d['ujian']->mata_pelajaran_id, 'jenis_penugasan' => 'pengampu', 'aktif' => true]);
+        $url = route('ujian-cbt.hasil.index', $d['ujian']);
+        $this->actingAs($akun)->get($url)->assertOk()->assertDontSee('id="hasil-nilai-data"', false);
+        $this->travelTo(now()->setTime(9, 0));
+        $res = $this->get($url)->assertOk()->assertSee('id="hasil-nilai-data"', false)
+            ->assertSee('data-nilai-detail="tertinggi"', false)->assertDontSee('Siswa Uji Monitoring 3')->assertDontSee('Siswa Uji Monitoring 4');
+        $this->assertSame(['Siswa Uji Monitoring 1', 'Siswa Uji Monitoring 2'], array_column($res->viewData('statistikNilai')['peserta'], 'nama'));
+        $this->assertSame([100.0, 100.0], array_column($res->viewData('statistikNilai')['peserta'], 'nilai'));
+        $this->get($url.'?kelas_id='.$kelasLain->id)->assertForbidden();
+    }
+
     public function test_query_tetap_dan_tampilan_baca_saja_dengan_fixture_tv_sintetis(): void
     {
         $d = $this->fondasi(getenv('NUSA_CAPTURE_EXAM_TV') ? 48 : 8);
@@ -360,6 +487,28 @@ class MonitoringTvUjianTest extends TestCase
         $token = Str::random(80);
         PerangkatMonitoring::create(['nama' => 'TV ujian uji', 'token_hash' => hash('sha256', $token), 'cakupan' => 'ujian', 'kegiatan_ujian_cbt_id' => $d['kegiatan']->id]);
         $this->withCredentials()->withCookie(AksesMonitorTv::COOKIE, $token);
+    }
+
+    private function beriNilaiStatistik(array $d, int $index, int $nilai, bool $menungguManual = false): void
+    {
+        $peserta = $d['peserta'][$index];
+        $peserta->update(['status' => 'selesai', 'status_kehadiran_ujian' => 'hadir', 'waktu_mulai' => now()->setTime(8, 0), 'waktu_selesai' => now()->setTime(8, 20)]);
+        foreach ($d['soal'] as $i => $soal) {
+            JawabanPesertaUjianCbt::create(['peserta_ujian_cbt_id' => $peserta->id, 'soal_ujian_cbt_id' => $soal->id, 'soal_cbt_id' => $soal->soal_cbt_id,
+                'jawaban' => ['jawaban' => 'JAWABAN-NILAI-RAHASIA'], 'skor' => $menungguManual && $i === 2 ? null : $nilai / 100]);
+        }
+    }
+
+    private function pindahKelasStatistik(array $d, string $nama, array $indeks): Kelas
+    {
+        $kelas = Kelas::create(['nama' => $nama, 'tahun_pelajaran_id' => $d['kegiatan']->tahun_pelajaran_id, 'tingkat' => $d['jadwal']->tingkat, 'aktif' => true]);
+        $kelasUjian = KelasUjianCbt::create(['ujian_cbt_id' => $d['ujian']->id, 'kelas_id' => $kelas->id]);
+        foreach ($indeks as $i) {
+            $d['peserta'][$i]->anggotaKelas()->update(['kelas_id' => $kelas->id]);
+            $d['peserta'][$i]->update(['kelas_ujian_cbt_id' => $kelasUjian->id]);
+        }
+
+        return $kelas;
     }
 
     private function fondasi(int $jumlah = 8, ?KegiatanUjianCbt $kegiatan = null, int $tingkat = 8, int $jumlahRuang = 6, string $namaMapel = 'Matematika'): array

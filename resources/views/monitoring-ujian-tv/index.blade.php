@@ -6,9 +6,11 @@
     <link rel="icon" href="{{ asset('images/logo-nusa.png') }}">@fonts
     <link rel="stylesheet" href="{{ asset('css/monitoring-tv.css') }}?v={{ filemtime(public_path('css/monitoring-tv.css')) }}">
     <link rel="stylesheet" href="{{ asset('css/monitoring-ujian-tv.css') }}?v={{ filemtime(public_path('css/monitoring-ujian-tv.css')) }}">
+    <link rel="stylesheet" href="{{ asset('css/monitoring-ujian-tv-statistik.css') }}?v={{ filemtime(public_path('css/monitoring-ujian-tv-statistik.css')) }}">
     <script defer src="{{ asset('vendor/chartjs/chart.umd.min.js') }}"></script>
     <script defer src="{{ asset('vendor/lucide/lucide.min.js') }}"></script>
     <script defer src="{{ asset('js/monitoring-ujian-tv-rincian.js') }}?v={{ filemtime(public_path('js/monitoring-ujian-tv-rincian.js')) }}"></script>
+    <script defer src="{{ asset('js/monitoring-ujian-tv-statistik.js') }}?v={{ filemtime(public_path('js/monitoring-ujian-tv-statistik.js')) }}"></script>
     <script defer src="{{ asset('js/monitoring-ujian-tv.js') }}?v={{ filemtime(public_path('js/monitoring-ujian-tv.js')) }}"></script>
 </head>
 <body class="exam-tv" data-view="active" data-endpoint="{{ route('monitoring-ujian-tv.data') }}">
@@ -23,6 +25,7 @@
         <div class="segments exam-views" role="group" aria-label="Cakupan monitoring">
             <button type="button" data-tv-view="active" aria-pressed="true"><i data-lucide="layout-grid" aria-hidden="true"></i> Semua Ruang Aktif</button>
             <button type="button" data-tv-view="schedule" aria-pressed="false"><i data-lucide="calendar-days" aria-hidden="true"></i> Per Jadwal</button>
+            <button type="button" data-tv-view="scores" aria-pressed="false"><i data-lucide="chart-column" aria-hidden="true"></i> Statistik Nilai</button>
         </div>
         <div id="schedule-controls" class="schedule-controls" hidden>
             <div class="exam-filters"><label for="jadwal">Jadwal<select id="jadwal"><option value="">Otomatis: jadwal hari ini</option></select></label><label for="sesi">Sesi<select id="sesi"><option value="">Semua sesi paket ini</option></select></label></div>
@@ -38,6 +41,7 @@
         </dl>
         <div id="active-groups" class="active-groups"><p class="empty">Menunggu data ruang aktif...</p></div>
     </section>
+    @include('monitoring-ujian-tv.statistik')
     <section id="schedule-kpis" class="kpis" aria-label="Ringkasan peserta ujian" hidden>
         @foreach ([['total','Peserta terdaftar','users','blue'],['mengerjakan','Mengerjakan','pencil-line','teal'],['selesai','Selesai','circle-check','teal'],['menunggu','Belum mulai','timer','yellow'],['tidak_hadir','Tidak hadir','user-minus','neutral'],['perlu_perhatian','Perlu perhatian','triangle-alert','rose']] as [$key,$label,$icon,$tone])
         <button type="button" class="kpi {{ $tone }}" data-exam-detail="{{ $key }}" aria-haspopup="dialog" aria-controls="exam-detail-dialog" title="Rincian {{ strtolower($label) }}"><div><i data-lucide="{{ $icon }}" aria-hidden="true"></i><span>{{ $label }}</span></div><strong id="stat-{{ $key }}">-</strong><small id="hint-{{ $key }}">Jadwal terpilih</small></button>

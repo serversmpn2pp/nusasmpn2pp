@@ -13,7 +13,16 @@
 
 **Per Jadwal** mempertahankan grafik, daftar perhatian/aktivitas, pilihan paket/sesi, serta mode **Ringkasan** dan **Detail ruang**. Mode detail menampilkan meja, nama, kelas, status, presensi ujian, jawaban tersimpan, sisa waktu, tambahan waktu, dan komunikasi terakhir.
 
-Kedua tab diperbarui setiap **5 detik** tanpa reload. Khusus Per Jadwal, daftar berganti halaman setiap 15 detik; dalam mode detail seluruh halaman peserta satu ruang ditampilkan sebelum pindah ruang. Memilih ruang manual menonaktifkan pergiliran ruang; checkbox **Bergilir** mengaktifkannya lagi. Halaman peserta tetap berganti untuk daftar panjang.
+Tab yang sedang dibuka diperbarui setiap **5 detik** tanpa reload. Khusus Per Jadwal, daftar berganti halaman setiap 15 detik; dalam mode detail seluruh halaman peserta satu ruang ditampilkan sebelum pindah ruang. Memilih ruang manual menonaktifkan pergiliran ruang; checkbox **Bergilir** mengaktifkannya lagi. Halaman peserta tetap berganti untuk daftar panjang.
+
+## Statistik Nilai
+
+- Buka **Statistik Nilai** di TV dan pilih ujian yang sudah berakhir. Otomatis memilih slot selesai terbaru dalam kegiatan yang diizinkan. Paket dengan mapel, tanggal, dan jam mulai yang sama dapat dibandingkan antartingkat; tiap paket baru masuk setelah jam selesainya sendiri. TV tidak berganti tab otomatis.
+- **Per Tingkat** menghitung semua peserta dengan nilai siap pada paket tingkat tersebut. **Per Kelas** mengikuti kelas asal peserta, bukan ruang. Rata-rata tingkat adalah rata-rata nilai peserta, bukan rata-rata dari rata-rata kelas.
+- Kartu memuat tertinggi, rata-rata, terendah, jumlah nilai siap, koreksi tertunda, susulan, dan peserta lain tanpa nilai. Grafik menunjukkan banyaknya peserta per rentang. Persentase mencapai KKM memakai nilai siap sebagai pembagi dan hanya tampil bila KKM paket diatur.
+- Skor yang masih perlu dikoreksi atau belum tersedia tidak dianggap nol. Nilai nol yang sah tetap dihitung. **Sementara** berarti paket belum difinalisasi; **Final** berarti panitia telah memfinalisasi, bukan berarti nilai sudah dipublikasikan atau semua susulan selesai.
+- TV hanya menerima ringkasan, tanpa nama, nilai individu, atau jawaban. Jika nilai siap dalam satu kelompok kurang dari tiga, angka dan sebaran kelompok belum ditampilkan.
+- Di web, buka paket dari **Ujian Terpusat > Nilai & Hasil** atau **Paket Soal Terpusat > Lihat nilai**. Pada **Rekap hasil CBT**, klik **Tertinggi**, **Terendah**, atau rentang pada **Sebaran nilai CBT** untuk melihat rincian. Seluruh siswa dengan nilai seri ikut tampil dalam cakupan kelas/sesi yang dipilih. Login serta izin Hasil Ujian tetap berlaku; guru mapel hanya menerima kelas yang diampu.
 
 ## Modal Rincian
 
@@ -34,7 +43,7 @@ Kedua tab diperbarui setiap **5 detik** tanpa reload. Khusus Per Jadwal, daftar 
 - Kepemilikan jadwal/sesi diperiksa sebelum cache; manipulasi ID tidak memberi akses kegiatan lain.
 - Hanya administrator aktif, bukan akun siswa/orang tua yang salah diberi role, dapat mengelola perangkat. Izin akun operasional guru/panitia tidak diperluas.
 - Cookie terenkripsi HttpOnly, SameSite Strict, host-only, Secure pada HTTPS; hash saja di database. Tidak ada token di URL/localStorage. Aktivasi terpisah dari login dan scanner.
-- Tidak mengirim pertanyaan, isi jawaban, kunci, skor/nilai, token ujian, password, IP, catatan rahasia, atau metadata keamanan mentah.
+- Tidak mengirim pertanyaan, isi jawaban, kunci, skor/nilai individu, token ujian, password, IP, catatan rahasia, atau metadata keamanan mentah.
 - Pencabutan menghalangi request berikutnya meskipun cache ada. UI menghapus identitas dan berhenti polling. Aktivasi ulang diikuti reload tab.
 - Layar hanya untuk area guru, bukan area publik.
 
@@ -55,11 +64,11 @@ Kedua tab diperbarui setiap **5 detik** tanpa reload. Khusus Per Jadwal, daftar 
 
 ## Jalur Baca-Saja
 
-`GET /monitoring-ujian-tv` dan `GET /monitoring-ujian-tv/data` memakai perangkat tanpa sesi web. Mode gabungan memakai `mode=aktif` dengan `ruang_id` opsional. Mode Per Jadwal menerima `jadwal_id` dan `sesi_id` opsional. Kedua mode tidak memanggil controller operasional yang menyelesaikan ujian kedaluwarsa.
+`GET /monitoring-ujian-tv` dan `GET /monitoring-ujian-tv/data` memakai perangkat tanpa sesi web. Mode gabungan memakai `mode=aktif` dengan `ruang_id` opsional. Mode Per Jadwal menerima `jadwal_id` dan `sesi_id` opsional. Statistik memakai `mode=statistik` dengan `ujian_nilai` opsional. Mode TV tidak memanggil controller operasional yang menyelesaikan ujian kedaluwarsa atau menjalankan koreksi.
 
 Tidak menutup/membuka sesi, menambah waktu, memblokir, memberi poin, mengoreksi jawaban, atau memfinalisasi hasil. Pembaruan pendukung hanya waktu terakhir perangkat terhubung, maksimal sekali per menit.
 
-Snapshot dibagi antarlayar dalam jendela maksimal 5 detik. Semua Ruang Aktif memakai satu kunci cache tetap per kegiatan, termasuk saat modal dibuka; Per Jadwal memakai kunci kegiatan/jadwal/sesi. Batas 240 request/menit per IP. Polling tanpa tumpang tindih, timeout 4,5 detik; offline mempertahankan data terakhir dengan peringatan dan waktu pembaruan.
+Snapshot dibagi antarlayar dalam jendela maksimal 5 detik. Semua Ruang Aktif memakai satu kunci cache tetap per kegiatan, termasuk saat modal dibuka; Per Jadwal memakai kunci kegiatan/jadwal/sesi. Statistik menyimpan ringkasan saja dengan kunci stabil per slot dan cakupan paket yang sudah berakhir, tanpa kunci baru setiap polling. Batas 240 request/menit per IP. Polling tanpa tumpang tindih, timeout 4,5 detik; offline mempertahankan data terakhir dengan peringatan dan waktu pembaruan.
 
 ## Setelah Pull
 
@@ -70,7 +79,7 @@ php artisan optimize:clear
 
 Tidak memerlukan seeder, worker tambahan, npm build, atau APK baru. Migrasi hanya menambah `cakupan` dan `kegiatan_ujian_cbt_id` pada `perangkat_monitoring`, tanpa mengubah peserta/hasil/jadwal. Browser TV lama perlu diperbarui aktivasinya hanya bila akan diberi akses ujian.
 
-Pembaruan Semua Ruang Aktif tidak memerlukan migrasi, perubahan role, aktivasi ulang, atau AAB baru. Bila monitoring TV ujian sudah terpasang, cukup `php artisan optimize:clear` setelah pull dan muat ulang tab TV sekali untuk mengambil aset terbaru.
+Pembaruan Semua Ruang Aktif dan Statistik Nilai tidak memerlukan migrasi, perubahan role, aktivasi ulang, atau AAB baru. Bila monitoring TV ujian sudah terpasang, cukup `php artisan optimize:clear` setelah pull dan muat ulang tab TV sekali untuk mengambil aset terbaru.
 
 ## Verifikasi
 
@@ -78,6 +87,7 @@ Pembaruan Semua Ruang Aktif tidak memerlukan migrasi, perubahan role, aktivasi u
 - `tests/Browser/monitoring-ujian-tv.mjs`: enam viewport, grafik nonblank, mode ringkasan/detail, pergiliran peserta/ruang, pilihan manual, polling, filter, tanpa request tumpang tindih/POST, offline/pulih, aktivitas baru dan pembersihan data saat dicabut. Fixture siswa sintetis SQLite.
 - `tests/Browser/monitoring-ujian-tv-rincian.mjs`: enam viewport, seluruh kartu status, modal ruang/peserta/aktivitas, filter kelas/status/ruang tanpa penempatan, pencarian aman, paginasi, timer, fokus/posisi gulir, koneksi gagal/pulih, pergantian jadwal, kondisi kosong dan pencabutan akses. Tidak melakukan perubahan data ujian.
 - `tests/Browser/monitoring-ujian-tv-aktif.mjs`: dua tingkat, 13 ruang Full HD, ukuran laptop/HP, modal ruang dengan polling, transisi slot, pergantian tab, dan pencabutan akses.
+- `tests/Browser/monitoring-ujian-tv-statistik.mjs`: sebelum dan sesudah slot selesai, dua mode statistik, grafik, pembaruan, pencabutan akses, serta modal nama dan nilai yang seri di halaman hasil web.
 
 ```powershell
 $env:NUSA_CAPTURE_EXAM_TV='1'
@@ -87,4 +97,5 @@ $env:PLAYWRIGHT_CHANNEL='msedge'
 node tests/Browser/monitoring-ujian-tv.mjs
 node tests/Browser/monitoring-ujian-tv-rincian.mjs
 node tests/Browser/monitoring-ujian-tv-aktif.mjs
+node tests/Browser/monitoring-ujian-tv-statistik.mjs
 ```

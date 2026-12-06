@@ -135,6 +135,7 @@
         ];
         $formatAngka = fn ($nilai, $desimal = 2) => number_format((float) $nilai, $desimal, ',', '.');
         $kegiatanTerpusat = $ujianCbt->jadwalUjianCbt->first()?->kegiatanUjianCbt;
+        $ringkasanNilai = $statistikNilai['ringkasan'] ?? null;
     @endphp
 
     <div class="page-header">
@@ -327,14 +328,22 @@
             <p class="stat-label">Rata-rata hasil</p>
             <p class="stat-value">{{ is_null($ringkasan['rata_rata']) ? '-' : $formatAngka($ringkasan['rata_rata']) }}</p>
         </div>
-        <div class="panel stat">
-            <p class="stat-label">Tertinggi</p>
-            <p class="stat-value">{{ is_null($ringkasan['nilai_tertinggi']) ? '-' : $formatAngka($ringkasan['nilai_tertinggi']) }}</p>
-        </div>
-        <div class="panel stat">
-            <p class="stat-label">Terendah</p>
-            <p class="stat-value">{{ is_null($ringkasan['nilai_terendah']) ? '-' : $formatAngka($ringkasan['nilai_terendah']) }}</p>
-        </div>
+        @foreach (['tertinggi' => 'Tertinggi', 'terendah' => 'Terendah'] as $kode => $label)
+            @php
+                $angka = $ringkasanNilai === null ? $ringkasan['nilai_'.$kode] : $ringkasanNilai[$kode];
+            @endphp
+            @if ($ringkasanNilai !== null && $angka !== null)
+                <button type="button" class="panel stat hasil-stat-trigger" data-nilai-detail="{{ $kode }}" data-label="Nilai {{ strtolower($label) }}" aria-haspopup="dialog" aria-controls="hasil-nilai-dialog">
+                    <span class="stat-label">{{ $label }} <i data-lucide="chevron-right" aria-hidden="true"></i></span>
+                    <span class="stat-value">{{ $formatAngka($angka) }}</span>
+                </button>
+            @else
+                <div class="panel stat">
+                    <p class="stat-label">{{ $label }}</p>
+                    <p class="stat-value">{{ $angka === null ? '-' : $formatAngka($angka) }}</p>
+                </div>
+            @endif
+        @endforeach
         <div class="panel stat">
             <p class="stat-label">Tuntas</p>
             <p class="stat-value">{{ $ringkasan['tuntas'] }}</p>
@@ -379,6 +388,10 @@
             </div>
         </div>
     </form>
+
+    @if ($statistikNilai !== null)
+        @include('ujian-cbt.hasil.statistik-nilai')
+    @endif
 
     @if ($kelasDapatDiekspor->isNotEmpty())
         <section class="panel panel-pad hasil-export">

@@ -4,7 +4,7 @@
     const $ = id => document.getElementById(id), fmt = n => Number(n || 0).toLocaleString('id-ID');
     const statusLabels = {belum_hadir:'Belum hadir',hadir_belum_mulai:'Hadir, belum mulai',tidak_hadir:'Tidak hadir',mengerjakan:'Mengerjakan',selesai:'Selesai',terblokir:'Terblokir',nonaktif:'Nonaktif'};
     const activeStats = ['ruang','peserta','selesai','ruang_perlu_perhatian'];
-    let view = 'active', activeRoomId = null, activeSignature = '', hasActiveData = false, zone = 'Asia/Jakarta';
+    let view = 'active', activeRoomId = null, activeSignature = '', hasActiveData = false, hasScoreData = false, zone = 'Asia/Jakarta';
     let snapshot = null, mode = 'overview', roomId = null, roomPage = 0, chartPage = 0, participantPage = 0, attentionPage = 0, activityPage = 0;
     let busy = false, blocked = false, lastSuccess = 0, serverTime = 0, receivedTime = 0, graphSignature = '';
     let roomChart, finishChart, newEvents = new Set(), knownEvents = new Set();
@@ -18,6 +18,8 @@
         const query=new URLSearchParams();
         if(view==='active'){
             query.set('mode','aktif');if(activeRoomId!==null)query.set('ruang_id',activeRoomId);
+        }else if(view==='scores'){
+            query.set('mode','statistik');if($('score-exam').value)query.set('ujian_nilai',$('score-exam').value);
         }else{
             if($('jadwal').value)query.set('jadwal_id',$('jadwal').value);
             if($('sesi').value)query.set('sesi_id',$('sesi').value);
@@ -193,7 +195,7 @@
         if(!serverTime||blocked)return;
         window.NusaExamDetails?.tick(clock());
         text('server-clock',time(clock()));
-        if(view==='active')return;
+        if(view!=='schedule')return;
         document.querySelectorAll('[data-deadline]').forEach(e=>{
             const seconds=Math.max(0,Math.ceil((Date.parse(e.dataset.deadline)-clock())/1000));
             let label=e.querySelector('b');if(!label){label=node('b');e.prepend(label);}
@@ -227,6 +229,7 @@
     }
     function clearPrivateData(){
         window.NusaExamDetails?.revoke();
+        window.NusaExamScores?.clear('Monitoring tidak tersedia.',true);
         snapshot=null;activeRoomId=null;hasActiveData=false;roomChart?.destroy();finishChart?.destroy();
         empty('active-groups','Monitoring tidak tersedia.');
         for(const key of activeStats)text(`active-stat-${key}`,'-');
@@ -234,7 +237,14 @@
         for(const key of ['total','mengerjakan','selesai','menunggu','tidak_hadir','perlu_perhatian'])text(`stat-${key}`,'-');
         for(const id of ['exam-name','exam-schedule','room-meta','updated','workspace-title','footer-name','footer-count','room-page','attention-count','active-date','server-clock'])text(id,'-');
         for(const id of ['jadwal','sesi','room']){$(id).replaceChildren();$(id).disabled=true;}
-        document.querySelectorAll('[data-mode],[data-tv-view],#auto-room').forEach(e=>e.disabled=true);
+        document.querySelectorAll('[data-mode],[data-tv-view],[data-score-mode],#auto-room').forEach(e=>e.disabled=true);
+    }
+    function renderScores(next){
+        hasScoreData=true;
+        text('exam-name','Monitoring TV Ujian');text('exam-schedule',next.kegiatan);text('active-date',next.tanggal);
+        text('updated',`Data ${time(next.diperbarui_pada)} \u00b7 5 detik`);
+        text('footer-name','Ruang guru \u00b7 Ujian terpusat');text('footer-count','Ringkasan nilai CBT');
+        window.NusaExamScores.update(next);notice('');updateTimers();
     }
     async function refresh(){
         if(busy||blocked)return;busy=true;const requested=filters(),controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),4500);
@@ -242,19 +252,26 @@
             const response=await fetch(`${document.body.dataset.endpoint}${requested?'?'+requested:''}`,{headers:{Accept:'application/json'},credentials:'same-origin',cache:'no-store',signal:controller.signal});
             if([401,403,404].includes(response.status)){blocked=true;clearPrivateData();connection('Akses tidak aktif','offline');notice('Akses TV ujian tidak aktif atau kegiatan tidak tersedia. Hubungi administrator, lalu muat ulang halaman.',true);return;}
             if(requested!==filters())return;
-            if(response.status===422){window.NusaExamDetails?.reset();$('jadwal').value='';$('sesi').value='';notice('Pilihan jadwal berubah. Mengembalikan ke jadwal otomatis.',true);return;}
+            if(response.status===422){
+                if(view==='scores'){$('score-exam').value='';window.NusaExamScores?.clear('Pilihan ujian tidak lagi tersedia.');}
+                else{window.NusaExamDetails?.reset();$('jadwal').value='';$('sesi').value='';}
+                notice('Pilihan jadwal berubah. Mengembalikan ke jadwal otomatis.',true);return;
+            }
             if(!response.ok)throw new Error('Gagal memperbarui');
             const next=await response.json();if(requested!==filters())return;
-            if(!next.ringkasan || !Array.isArray(view==='active'?next.jadwal_aktif:next.peserta))throw new Error('Data tidak valid');
+            const valid=view==='scores'?Array.isArray(next.tingkat)&&Array.isArray(next.rentang)&&Array.isArray(next.pilihan_ujian)
+                :next.ringkasan&&Array.isArray(view==='active'?next.jadwal_aktif:next.peserta);
+            if(!valid)throw new Error('Data tidak valid');
             serverTime=Date.parse(next.diperbarui_pada);receivedTime=performance.now();zone=next.zona_waktu || 'Asia/Jakarta';
             $('server-zone').hidden=zone!=='Asia/Jakarta';
-            if(view==='active')renderActive(next);else renderSchedule(next);
+            if(view==='active')renderActive(next);else if(view==='scores')renderScores(next);else renderSchedule(next);
             lastSuccess=Date.now();connection('Terhubung','');
         }catch(_){
             if(requested!==filters())return;
             window.NusaExamDetails?.unavailable('Pembaruan terputus. Data terakhir tetap ditampilkan; mencoba lagi setiap 5 detik.');
             connection(navigator.onLine?'Pembaruan terputus':'Offline','offline');
-            notice((view==='active'?hasActiveData:snapshot)?'Data terakhir tetap ditampilkan. Pembaruan dicoba kembali setiap 5 detik.':'Belum dapat memuat data. Mencoba kembali setiap 5 detik.',true);
+            const tersedia=view==='active'?hasActiveData:view==='scores'?hasScoreData:snapshot;
+            notice(tersedia?'Data terakhir tetap ditampilkan. Pembaruan dicoba kembali setiap 5 detik.':'Belum dapat memuat data. Mencoba kembali setiap 5 detik.',true);
             if(view==='schedule'&&snapshot)renderSide();
         }
         finally{clearTimeout(timeout);busy=false;if(!blocked&&requested!==filters())refresh();}
@@ -265,7 +282,8 @@
         window.NusaExamDetails?.reset();activeRoomId=null;view=value;
         const active=view==='active';document.body.dataset.view=view;
         $('active-view').hidden=!active;
-        for(const id of ['schedule-controls','schedule-kpis','schedule-layout'])$(id).hidden=active;
+        $('score-view').hidden=view!=='scores';
+        for(const id of ['schedule-controls','schedule-kpis','schedule-layout'])$(id).hidden=view!=='schedule';
         document.querySelectorAll('[data-tv-view]').forEach(e=>e.setAttribute('aria-pressed',String(e.dataset.tvView===view)));
         text('active-date','');text('exam-schedule','Menghubungkan ke kegiatan ujian...');text('footer-count','Monitoring baca-saja');
         if(active){
@@ -273,10 +291,14 @@
             for(const key of activeStats)text(`active-stat-${key}`,'-');
             empty('active-groups','Menunggu data ruang aktif...');
         }
+        if(view==='scores'){
+            text('exam-name','Monitoring TV Ujian');hasScoreData=false;window.NusaExamScores?.clear();
+        }
         connection('Menghubungkan','waiting');notice('');refresh();
     }
     $('jadwal').addEventListener('change',()=>{window.NusaExamDetails?.reset();$('sesi').value='';refresh();});$('sesi').addEventListener('change',()=>{window.NusaExamDetails?.reset();refresh();});
     $('room').addEventListener('change',()=>{roomId=Number($('room').value);participantPage=0;$('auto-room').checked=false;if(snapshot)renderWorkspace();});
+    $('score-exam').addEventListener('change',()=>{hasScoreData=false;window.NusaExamScores?.clear();refresh();});
     document.querySelectorAll('[data-mode]').forEach(e=>e.addEventListener('click',()=>setMode(e.dataset.mode)));
     document.querySelectorAll('[data-tv-view]').forEach(e=>e.addEventListener('click',()=>setView(e.dataset.tvView)));
     document.addEventListener('click',event=>{

@@ -7,6 +7,7 @@ use App\Services\Cbt\CakupanHasilUjianCbtService;
 use App\Services\Cbt\FinalisasiHasilUjianTerpusatService;
 use App\Services\Cbt\RekapHasilUjianCbtService;
 use App\Services\Cbt\SelesaikanPengerjaanKedaluwarsaCbtService;
+use App\Services\Cbt\StatistikNilaiCbtService;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 
@@ -19,6 +20,7 @@ class RekapHasilUjianCbtController extends Controller
         SelesaikanPengerjaanKedaluwarsaCbtService $penyelesaianKedaluwarsa,
         CakupanHasilUjianCbtService $cakupanHasil,
         RekapHasilUjianCbtService $rekapHasil,
+        StatistikNilaiCbtService $statistik,
     ) {
         $data = $request->validate([
             'kelas_id' => ['nullable', 'integer', 'exists:kelas,id'],
@@ -38,11 +40,6 @@ class RekapHasilUjianCbtController extends Controller
         $sesiUjianCbtId = isset($data['sesi_ujian_cbt_id']) ? (int) $data['sesi_ujian_cbt_id'] : null;
         $statusHasil = $data['status_hasil'] ?? 'semua';
 
-        if ($ujianCbt->ujianTerpusat()) {
-            $penyelesaianKedaluwarsa->selesaikanUjian($ujianCbt);
-            $finalisasiHasil->sinkronkanAlfaOtomatis($request->user(), $ujianCbt);
-        }
-
         $kelasDapatDilihat = $cakupanHasil->kelasDapatDilihat($request->user(), $ujianCbt);
         abort_if($kelasDapatDilihat->isEmpty(), 403);
 
@@ -50,6 +47,11 @@ class RekapHasilUjianCbtController extends Controller
             abort_unless($kelasDapatDilihat->contains(
                 fn ($kelasUjian) => (int) $kelasUjian->kelas_id === $kelasId,
             ), 403);
+        }
+
+        if ($ujianCbt->ujianTerpusat()) {
+            $penyelesaianKedaluwarsa->selesaikanUjian($ujianCbt);
+            $finalisasiHasil->sinkronkanAlfaOtomatis($request->user(), $ujianCbt);
         }
 
         $dataTampilan = $rekapHasil->bangun(
@@ -79,6 +81,25 @@ class RekapHasilUjianCbtController extends Controller
             return view('asesmen-kelas-cbt.hasil', $dataTampilan);
         }
 
-        return view('ujian-cbt.hasil.index', $dataTampilan);
+        $dataTampilan['statistikNilai'] = null;
+        $jadwal = $ujianCbt->jadwalUjianCbt->whereIn('status', ['siap', 'selesai']);
+        $now = now();
+        if (in_array($ujianCbt->status, StatistikNilaiCbtService::STATUS_PAKET, true) && $jadwal->isNotEmpty()
+            && $jadwal->every(fn ($item) => $statistik->jadwalBerakhir($item, $now))) {
+            $rekap = $dataTampilan['rekapSemua'];
+            $dataTampilan['statistikNilai'] = [
+                'ringkasan' => $statistik->ringkas($rekap, $ujianCbt->kkm),
+                'rentang' => StatistikNilaiCbtService::RENTANG,
+                'peserta' => $statistik->nilaiSiap($rekap)->map(fn ($baris) => [
+                    'nama' => $baris['peserta']->anggotaKelas?->siswa?->nama_lengkap ?? '-',
+                    'kelas' => $baris['peserta']->kelasUjianCbt?->kelas?->nama ?? '-',
+                    'nilai' => $baris['nilai'],
+                    'rentang' => $statistik->rentangNilai($baris['nilai']),
+                    'status' => $baris['label_status_hasil'],
+                ])->all(),
+            ];
+        }
+
+        return response()->view('ujian-cbt.hasil.index', $dataTampilan)->header('Cache-Control', 'private, no-store');
     }
 }
