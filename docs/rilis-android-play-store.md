@@ -4,7 +4,38 @@ Upload key dibuat dan disimpan oleh pengelola sekolah pada komputer pengembang,
 bukan server Laravel. Kunci tersebut berbeda dari service-account Firebase.
 Jangan memasukkan keystore, password, atau `key.properties` ke Git/chat.
 
-## AAB terbaru: 1.0.11+12, 7 Desember 2026
+## AAB terbaru: 1.0.12+13, 8 Desember 2026
+
+Nama rilis: **1.0.12 (13)**. File distribusi:
+[app-release-1.0.12-13.aab](D:/nusasmpn2pp/mobile/build/releases/app-release-1.0.12-13.aab).
+Ukuran **99.624.037 byte**. Salinan distribusi identik dengan keluaran
+`mobile/build/app/outputs/bundle/release/app-release.aab`; AAB 1.0.11 tidak ditimpa.
+
+SHA-256:
+
+```text
+52a0e82a61097fa8b304406511df4cce07217f514a3e858f93d975e01055fa07
+```
+
+- [Catatan Play Console](catatan-rilis-1.0.12.txt). Siswa memeriksa status sebelum
+  kembali ke soal setelah Mode Aman. Jawaban tersimpan dimuat kembali dari
+  server, dan soal terakhir dipulihkan berdasarkan ID walaupun soal diacak.
+- Termasuk alur pengawas 1.0.11: token untuk ruang yang ditugaskan,
+  prioritas tugas hari ini, waktu buka presensi, dan penjagaan penutupan ruang.
+- Build `APP_ENV=production` memakai API HTTPS sekolah. Manifest
+  `id.sch.smpn2padangpanjang.nusa`, **1.0.12 (13)**, min SDK 24, target SDK 36.
+  Sertifikat upload sama dengan 1.0.11.
+- **987 tes Flutter** dan **51 tes API ujian siswa** (789 assertion) lulus;
+  analyzer bersih. Bundletool, JAR, tanda tangan, integritas ZIP, 14 ELF 64-bit,
+  dan ZIP alignment 16 KB APK diagnostik lulus. Log verifikasi tersedia di
+  `mobile/build/aab-validation-1.0.12-13/`. APK diagnostik bukan file rilis.
+
+Pastikan backend sudah memuat format jawaban server dan perbaikan API Mode Aman
+terbaru sebelum uji internal. Cetak PDF rekap presensi, monitoring TV, dan
+perubahan lain yang khusus web tetap di web. Tidak ada pemasangan server,
+pengujian di HP fisik, atau unggahan ke Play Console dalam pekerjaan ini.
+
+## Riwayat AAB: 1.0.11+12, 7 Desember 2026
 
 Nama rilis: **1.0.11 (12)**. File distribusi:
 [app-release-1.0.11-12.aab](D:/nusasmpn2pp/mobile/build/releases/app-release-1.0.11-12.aab).

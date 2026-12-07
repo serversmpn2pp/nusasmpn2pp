@@ -1,0 +1,13 @@
+<id>
+UJIAN TERPUSAT
+
+Siswa
+- Periksa status ujian sebelum kembali ke soal setelah Mode Aman.
+- Lanjutkan dari soal terakhir dan muat jawaban yang tersimpan di server.
+
+Pengawas
+- Lihat dan salin token dari ruang yang ditugaskan.
+- Tugas hari ini tampil di atas, dengan tingkat dan sesi.
+- Presensi manual dan scan dibuka pada waktu yang sama.
+- Ruang belum bisa ditutup jika peserta masih dapat mengerjakan.
+</id>
