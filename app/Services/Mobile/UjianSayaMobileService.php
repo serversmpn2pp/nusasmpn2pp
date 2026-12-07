@@ -686,14 +686,11 @@ class UjianSayaMobileService
         return array_is_list($jawaban) ? array_values($hasil) : $hasil;
     }
 
-    private function jawabanUntukApi(?array $jawaban): array
+    private function jawabanUntukApi(?array $jawaban): object
     {
-        if ($jawaban === null) {
-            return [];
-        }
-
-        return collect($jawaban)
-            ->mapWithKeys(fn ($nilai, $kunci) => [(string) $kunci => (string) $nilai])
+        // Android membaca jawaban sebagai objek JSON, termasuk saat kuncinya berurutan.
+        return (object) collect($jawaban ?? [])
+            ->map(fn ($nilai) => (string) $nilai)
             ->all();
     }
 

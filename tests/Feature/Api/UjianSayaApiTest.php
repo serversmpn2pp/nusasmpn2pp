@@ -92,9 +92,16 @@ class UjianSayaApiTest extends TestCase
             $mulai->assertJsonCount(3, 'data.soal.0.pilihan')
                 ->assertJsonPath('data.soal.0.pilihan.0.kode', 'A')->assertJsonPath('data.soal.0.pilihan.0.teks', '0');
         }
-        $this->putJson(route('api.v1.ujian-saya.jawaban.update', $data['peserta']), [
+        $tersimpan = $this->putJson(route('api.v1.ujian-saya.jawaban.update', $data['peserta']), [
             'soal_ujian_cbt_id' => $data['soal_pg']->id, 'jawaban' => $jawaban, 'ragu' => false, 'perangkat' => 'Android Uji Nol',
         ])->assertOk()->assertJsonPath('data.terjawab', $jawaban !== []);
+        $lanjut = $this->getJson(route('api.v1.ujian-saya.kerjakan', [
+            'pesertaUjianCbt' => $data['peserta'], 'perangkat' => 'Android Uji Nol',
+        ]))->assertOk()->assertJsonPath('data.soal.0.versi_jawaban', $tersimpan->json('data.versi_jawaban'));
+        $jawabanApi = json_decode($lanjut->getContent(), flags: JSON_THROW_ON_ERROR)->data->soal[0]->jawaban;
+        $this->assertIsObject($jawabanApi);
+        $this->assertSame($jawaban, (array) $jawabanApi);
+
         Carbon::setTestNow('2026-09-05 08:15:00');
         $this->postJson(route('api.v1.ujian-saya.selesai', $data['peserta']), ['perangkat' => 'Android Uji Nol'])->assertOk();
         $hasil = $data['peserta']->jawabanPesertaUjianCbt()->sole();
@@ -989,9 +996,9 @@ class UjianSayaApiTest extends TestCase
     public function test_simpan_keluar_memerlukan_pembukaan_petugas_dan_tidak_menghapus_jawaban_atau_menambah_waktu(): void
     {
         $data = $this->fondasiKeamananKetat();
-        $this->withToken($data['token'])->putJson(route('api.v1.ujian-saya.jawaban.update', $data['peserta']), [
-            'soal_ujian_cbt_id' => $data['soal_pg']->id, 'jawaban' => ['A'], 'ragu' => false, 'perangkat' => 'NUSA Android Aman',
-        ])->assertOk();
+        $versiJawaban = $this->withToken($data['token'])->putJson(route('api.v1.ujian-saya.jawaban.update', $data['peserta']), [
+            'soal_ujian_cbt_id' => $data['soal_pg']->id, 'jawaban' => ['A'], 'ragu' => true, 'perangkat' => 'NUSA Android Aman',
+        ])->assertOk()->json('data.versi_jawaban');
         $mulai = $data['peserta']->fresh()->waktu_mulai->toISOString();
         $id = (string) Str::uuid();
         $this->kirimKeamanan($data, 'keluar_pengerjaan', ['kejadian_id' => $id])->assertOk()
@@ -1014,6 +1021,15 @@ class UjianSayaApiTest extends TestCase
         // Respons keluar pertama hilang: UUID yang sudah diakui tidak boleh menahan ulang.
         $this->kirimKeamanan($data, 'keluar_pengerjaan', ['kejadian_id' => $id, 'dikirim_ulang' => true])->assertOk()
             ->assertJsonPath('data.mode', 'pengerjaan');
+
+        $lanjut = $this->getJson(route('api.v1.ujian-saya.kerjakan', [
+            'pesertaUjianCbt' => $data['peserta'], 'perangkat' => 'NUSA Android Aman',
+        ]))->assertOk()->assertJsonPath('data.mode', 'pengerjaan')
+            ->assertJsonPath('data.soal.0.versi_jawaban', $versiJawaban)
+            ->assertJsonPath('data.soal.0.ragu', true);
+        $jawabanApi = json_decode($lanjut->getContent(), flags: JSON_THROW_ON_ERROR)->data->soal[0]->jawaban;
+        $this->assertIsObject($jawabanApi);
+        $this->assertSame(['A'], (array) $jawabanApi);
         $this->assertSame($mulai, $data['peserta']->fresh()->waktu_mulai->toISOString());
         $this->assertSame(['A'], $data['peserta']->jawabanPesertaUjianCbt()->firstOrFail()->jawaban);
         $this->assertDatabaseHas('aktivitas_keamanan_ujian_cbt', ['jenis' => 'buka_mode_aman', 'oleh_pengguna_id' => $admin->id,
