@@ -10,6 +10,7 @@
     <script defer src="{{ asset('vendor/chartjs/chart.umd.min.js') }}"></script>
     <script defer src="{{ asset('vendor/lucide/lucide.min.js') }}"></script>
     <script defer src="{{ asset('js/monitoring-ujian-tv-rincian.js') }}?v={{ filemtime(public_path('js/monitoring-ujian-tv-rincian.js')) }}"></script>
+    <script defer src="{{ asset('js/monitoring-ujian-tv-peringkat.js') }}?v={{ filemtime(public_path('js/monitoring-ujian-tv-peringkat.js')) }}"></script>
     <script defer src="{{ asset('js/monitoring-ujian-tv-statistik.js') }}?v={{ filemtime(public_path('js/monitoring-ujian-tv-statistik.js')) }}"></script>
     <script defer src="{{ asset('js/monitoring-ujian-tv.js') }}?v={{ filemtime(public_path('js/monitoring-ujian-tv.js')) }}"></script>
 </head>
@@ -66,6 +67,7 @@
     </div>
     <footer class="tv-footer"><span><b class="dot teal-dot"></b> <span id="footer-name">Ruang guru</span></span><span id="footer-count">Monitoring baca-saja</span><span>Jawaban tersimpan di server &middot; Pembaruan 5 detik</span></footer>
 </main>
+@include('monitoring-ujian-tv.peringkat')
 <dialog id="exam-detail-dialog" class="detail-dialog exam-detail-dialog" aria-labelledby="exam-detail-title" aria-describedby="exam-detail-subtitle">
     <header class="detail-header"><div><p class="eyebrow">MONITORING UJIAN TERPUSAT</p><h2 id="exam-detail-title">Rincian peserta</h2><p id="exam-detail-subtitle">Jadwal terpilih</p></div><button type="button" id="exam-detail-close" class="detail-icon" title="Tutup rincian" aria-label="Tutup rincian" autofocus><i data-lucide="x"></i></button></header>
     <div class="exam-detail-room" id="exam-detail-room" hidden></div>

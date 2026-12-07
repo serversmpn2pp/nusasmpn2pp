@@ -3,6 +3,7 @@
 namespace App\Services\Cbt;
 
 use App\Models\GuruMataPelajaran;
+use App\Models\KegiatanUjianCbt;
 use App\Models\Pengguna;
 use App\Models\UjianCbt;
 use Illuminate\Support\Collection;
@@ -41,6 +42,18 @@ class CakupanHasilUjianCbtService
         }
 
         return $this->kelasGuruMapel($pengguna, $ujianCbt, $semuaKelas);
+    }
+
+    public function kelasUntukPeringkatTv(Pengguna $pengguna, UjianCbt $ujianCbt, KegiatanUjianCbt $kegiatan): Collection
+    {
+        $semuaKelas = $this->semuaKelas($ujianCbt);
+        if ($kegiatan->dapatDiaksesOleh($pengguna)) {
+            return $semuaKelas;
+        }
+
+        return $ujianCbt->dapatDikelolaOleh($pengguna)
+            ? $this->kelasGuruMapel($pengguna, $ujianCbt, $semuaKelas)
+            : collect();
     }
 
     private function semuaKelas(UjianCbt $ujianCbt): Collection

@@ -47,11 +47,16 @@ class AksesUjianCbtController extends Controller
             ->whereHas('anggotaKelas', fn ($query) => $query->where('siswa_id', $siswa->id))
             ->firstOrFail();
 
+        if (in_array($peserta->status, ['sedang_mengerjakan', 'terblokir'], true)) {
+            $this->aktifkanSesiPeserta($request, $peserta, $pengguna->id);
+
+            return redirect()->route('cbt.ujian.status');
+        }
+
         $data = $request->validate([
             'token' => ['nullable', 'string', 'max:20'],
         ]);
-        $perluToken = (bool) $peserta->ujianCbt?->jenisUjianCbt?->memerlukan_token
-            && $peserta->status !== 'sedang_mengerjakan';
+        $perluToken = (bool) $peserta->ujianCbt?->jenisUjianCbt?->memerlukan_token;
 
         if ($perluToken) {
             $tokenDimasukkan = mb_strtoupper(trim((string) ($data['token'] ?? '')));
@@ -93,6 +98,10 @@ class AksesUjianCbtController extends Controller
         $peserta = $this->ambilPesertaDariSesi($request);
         $peserta->load(['ujianCbt', 'sesiUjianCbt']);
 
+        if (in_array($peserta->status, ['sedang_mengerjakan', 'terblokir'], true)) {
+            return redirect()->route('cbt.ujian.status');
+        }
+
         $this->pastikanPesertaBolehMasuk($peserta);
 
         if (! $peserta->ujianCbt->soalUjianCbt()->exists()) {
@@ -107,6 +116,41 @@ class AksesUjianCbtController extends Controller
                 'waktu_mulai' => now(),
                 'menit_tersisa' => $peserta->ujianCbt->durasi_menit,
             ]);
+        }
+
+        return redirect()->route('cbt.ujian.kerjakan');
+    }
+
+    public function statusPemulihan(Request $request)
+    {
+        $peserta = $this->ambilPesertaDariSesi($request);
+        if ($peserta->status === 'selesai') {
+            return redirect()->route('cbt.ujian.selesai');
+        }
+        if (! in_array($peserta->status, ['sedang_mengerjakan', 'terblokir'], true)) {
+            return redirect()->route('cbt.ujian.show');
+        }
+
+        $sisaDetik = $this->hitungSisaDetik($peserta);
+        if ($sisaDetik <= 0) {
+            return redirect()->route('cbt.ujian.kerjakan');
+        }
+
+        return response()->view('cbt.status', compact('peserta', 'sisaDetik'))
+            ->header('Cache-Control', 'no-store, no-cache, must-revalidate');
+    }
+
+    public function periksaStatus(Request $request, KeamananUjianService $keamanan)
+    {
+        $peserta = $this->ambilPesertaDariSesi($request);
+        if ($this->hitungSisaDetik($peserta) > 0) {
+            if ($peserta->status === 'sedang_mengerjakan') {
+                $this->pastikanPesertaBolehMasuk($peserta);
+                $keamanan->periksaKesinambungan($peserta, 'Web', $request->ip(), true);
+            }
+            if ($peserta->status === 'terblokir') {
+                return redirect()->route('cbt.ujian.status');
+            }
         }
 
         return redirect()->route('cbt.ujian.kerjakan');
@@ -146,6 +190,11 @@ class AksesUjianCbtController extends Controller
             return redirect()->route('cbt.ujian.selesai');
         }
 
+        if ($peserta->status === 'terblokir') {
+            return redirect()->route('cbt.ujian.status');
+        }
+
+        $this->pastikanPesertaBolehMasuk($peserta);
         $soalUjian = $this->ambilSoalUjian($peserta->ujianCbt, $peserta);
         $jawabanTersimpan = $peserta->jawabanPesertaUjianCbt()
             ->whereIn('soal_ujian_cbt_id', $soalUjian->pluck('id'))
@@ -166,7 +215,8 @@ class AksesUjianCbtController extends Controller
         ]);
         $kelayakanSelesai = $this->kelayakanPenyelesaian->ringkasan($peserta, $soalUjian, $sisaDetik);
 
-        return view('cbt.kerjakan', compact('peserta', 'soalUjian', 'jawabanTersimpan', 'pilihanJawaban', 'statusJawaban', 'sisaDetik', 'kelayakanSelesai'));
+        return response()->view('cbt.kerjakan', compact('peserta', 'soalUjian', 'jawabanTersimpan', 'pilihanJawaban', 'statusJawaban', 'sisaDetik', 'kelayakanSelesai'))
+            ->header('Cache-Control', 'no-store, no-cache, must-revalidate');
     }
 
     public function aktivitasKeamanan(Request $request, KeamananUjianService $service): JsonResponse

@@ -72,6 +72,14 @@
 .tf-issue-form { display: grid; grid-template-columns: minmax(0, 230px) auto; align-items: end; gap: 8px; }
 .tf-anak-filter { grid-template-columns: minmax(0, 360px) auto; justify-content: start; }
 .tf-filter-kelompok-rapor { grid-template-columns: minmax(0, 420px) auto; justify-content: start; }
+.tf-transfer-filters { grid-template-columns: minmax(0, .7fr) repeat(2, minmax(0, 1.2fr)) auto; }
+.tf-transfer-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.tf-transfer-group { min-width: 0; }
+.tf-transfer-group + .tf-transfer-group { padding-inline-start: 16px; border-inline-start: 1px solid var(--ui-divider, #d5e1ed); }
+.tf-transfer-group .field, .tf-transfer-reason { margin-top: 12px; }
+.tf-transfer-log { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, .45fr); gap: 8px 20px; padding: 12px 18px; }
+.tf-transfer-log > div { min-width: 0; }
+.tf-transfer-log .person-meta + .person-name { margin-top: 8px; }
 .tf-rapor-band > div { min-width: 0; overflow-wrap: anywhere; }
 .tf-rapor-warning { margin: 0; padding: 12px 18px; background: #fff6d9; color: #6c4b10; }
 .tf-rapor-warning a { color: inherit; font-weight: 700; }
@@ -114,7 +122,7 @@
 }
 
 @media (max-width: 1100px) {
-    .tf-filters-roster { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .tf-filters-roster, .tf-transfer-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .tf-group-row { grid-template-columns: minmax(0, 1fr) auto; }
     .tf-group-row > :first-child { grid-column: 1 / -1; }
 }
@@ -122,7 +130,8 @@
 @media (max-width: 520px) {
     .tf-kolektif-table .tf-kolektif-student { width: 148px; min-width: 148px; max-width: 148px; }
     .tf-kolektif-table :is(th, td) { width: 124px; min-width: 124px; max-width: 124px; padding: 10px; }
-    .tf-filters, .tf-facts { grid-template-columns: minmax(0, 1fr); }
+    .tf-filters, .tf-facts, .tf-transfer-fields, .tf-transfer-log { grid-template-columns: minmax(0, 1fr); }
+    .tf-transfer-group + .tf-transfer-group { padding: 12px 0 0; border-inline-start: 0; border-block-start: 1px solid var(--ui-divider, #d5e1ed); }
     .tf-rekap-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .tf-meeting-form { grid-template-columns: minmax(0, 1fr); justify-content: stretch; }
     .tf-setoran-row:has(> a) { grid-template-columns: minmax(0, 1fr) auto; }

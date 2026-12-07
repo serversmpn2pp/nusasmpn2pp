@@ -279,6 +279,7 @@
     function setMode(value){mode=value;document.querySelectorAll('[data-mode]').forEach(e=>e.setAttribute('aria-pressed',String(e.dataset.mode===mode)));if(snapshot)renderWorkspace();}
     function setView(value){
         if(value===view||blocked)return;
+        window.NusaExamRanking?.reset();
         window.NusaExamDetails?.reset();activeRoomId=null;view=value;
         const active=view==='active';document.body.dataset.view=view;
         $('active-view').hidden=!active;

@@ -201,6 +201,26 @@ class ExamAnswerDraftStore {
             )
             .toList();
       });
+
+  Future<int?> lastQuestion(ExamDraftSession session) => _serial(() async {
+    await _check(session);
+    final data = await _read(session.key);
+    if (!_same(data, session)) return null;
+    final questionId = data['last_question'];
+    return questionId is int && questionId > 0 ? questionId : null;
+  });
+
+  Future<void> rememberQuestion(ExamDraftSession session, int questionId) =>
+      _serial(() async {
+        await _check(session);
+        final data = await _read(session.key);
+        if (!_same(data, session) || data['last_question'] == questionId) {
+          return;
+        }
+        data['last_question'] = questionId;
+        await _write(session, data);
+      });
+
   Future<void> put(ExamDraftSession session, ExamAnswerDraft draft) =>
       _serial(() async {
         await _check(session);

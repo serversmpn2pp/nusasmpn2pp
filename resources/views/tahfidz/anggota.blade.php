@@ -16,7 +16,12 @@
     <div class="tf-page">
         <div class="page-header">
             <div><p class="eyebrow">Tahfidz / Kelompok</p><h1 class="page-title">Atur anggota</h1><p class="page-subtitle">{{ $kelompok->nama }} &middot; {{ $kelompok->tahunPelajaran->nama }} &middot; {{ $kelompok->pembimbing->nama_lengkap }}</p></div>
-            <div class="actions"><a href="{{ route('tahfidz.show', $kelompok) }}" class="button button-muted"><i data-lucide="arrow-left" aria-hidden="true"></i> Kembali</a></div>
+            <div class="actions">
+                <a href="{{ route('tahfidz.show', $kelompok) }}" class="button button-muted"><i data-lucide="arrow-left" aria-hidden="true"></i> Kembali</a>
+                @if ($bolehPindah)
+                    <a href="{{ route('tahfidz.perpindahan.index', ['tahun' => $kelompok->tahun_pelajaran_id, 'kelompok_asal_id' => $kelompok->id]) }}" class="button button-muted"><i data-lucide="arrow-right-left" aria-hidden="true"></i> Pindah atau tukar siswa</a>
+                @endif
+            </div>
         </div>
         @include('tahfidz._pesan')
 

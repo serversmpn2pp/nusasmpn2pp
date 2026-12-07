@@ -2,12 +2,14 @@
     <header class="tf-band"><h2 id="tf-daftar-setoran">{{ $riwayatSiswa ? 'Riwayat setoran' : 'Setoran pertemuan' }}</h2><span>{{ $setoran->total() }} setoran</span></header>
     <ul class="tf-list">
         @forelse ($setoran as $item)
+            @php($setoranKelompokLain = $riwayatSiswa && (int) $item->pertemuan->kelompok_tahfidz_id !== (int) $kelompok->id)
             <li class="tf-setoran-row">
                 <div>
                     <p class="person-name">{{ $riwayatSiswa ? $item->surah->nama : $item->anggota->siswa->nama_lengkap }}</p>
                     <p class="person-meta">{{ $riwayatSiswa ? $item->pertemuan->tanggal->locale('id')->translatedFormat('j F Y') : $item->surah->nama }} &middot; {{ $item->penilai?->nama ?? 'Penilai tidak tersedia' }}</p>
-                    @if (filled($item->catatan))<p class="tf-setoran-note">{{ $item->catatan }}</p>@endif
-                    @if ($koreksiTerakhir = $item->koreksiTerakhir)
+                    @if ($setoranKelompokLain)<p class="person-meta">Asal: {{ $item->pertemuan->kelompok->nama }}</p>@endif
+                    @if (! $setoranKelompokLain && filled($item->catatan))<p class="tf-setoran-note">{{ $item->catatan }}</p>@endif
+                    @if (! $setoranKelompokLain && ($koreksiTerakhir = $item->koreksiTerakhir))
                         <details class="tf-setoran-koreksi">
                             <summary>Terakhir dikoreksi</summary>
                             <p class="person-meta">{{ $koreksiTerakhir->created_at->format('d/m/Y H:i') }} &middot; {{ $koreksiTerakhir->pengoreksi?->nama ?? 'Pengoreksi tidak tersedia' }}</p>

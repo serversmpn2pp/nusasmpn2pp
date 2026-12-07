@@ -32,7 +32,17 @@
         const r = row.ringkasan, article = node('article', undefined, 'score-card');
         article.dataset.tingkat = row.tingkat;
         const heading = node('div', undefined, 'score-card-heading');
-        heading.append(node('h3', row.nama), node('span', row.final ? 'Final' : 'Sementara', 'tag ' + (row.final ? 'teal-tag' : 'yellow-tag')));
+        const actions = node('div', undefined, 'score-card-actions');
+        const rank = node('button', undefined, 'score-rank-trigger'), icon = node('i');
+        rank.type = 'button'; rank.disabled = r.nilai_siap < minimum;
+        rank.dataset.rankJadwal = String(row.jadwalId); rank.dataset.rankKelas = String(row.kelasId ?? '');
+        rank.dataset.rankLabel = row.nama;
+        rank.setAttribute('aria-haspopup', 'dialog'); rank.setAttribute('aria-controls', 'score-rank-dialog');
+        rank.setAttribute('aria-label', 'Lihat peringkat ' + row.nama);
+        icon.dataset.lucide = 'list-ordered'; icon.setAttribute('aria-hidden', 'true');
+        rank.append(icon, node('span', 'Lihat peringkat'));
+        actions.append(node('span', row.final ? 'Final' : 'Sementara', 'tag ' + (row.final ? 'teal-tag' : 'yellow-tag')), rank);
+        heading.append(node('h3', row.nama), actions);
         const numbers = node('dl', undefined, 'score-numbers');
         for (const [key, label] of [['tertinggi','Tertinggi'],['rata_rata','Rata-rata'],['terendah','Terendah']]) {
             const item = node('div');
@@ -119,26 +129,32 @@
     function render() {
         if (!snapshot?.ujian) return;
         const perKelas = mode === 'kelas';
-        const levels = snapshot.tingkat.map(item => ({...item, nama: gradeName(item.tingkat)}));
+        const levels = snapshot.tingkat.map(item => ({...item, jadwalId: item.id, nama: gradeName(item.tingkat)}));
         options(level, levels.map(row => ({id: row.id, label: row.nama})));
         const selected = levels.find(row => String(row.id) === level.value) || levels[0];
         if (selected) level.value = String(selected.id);
-        const classes = (selected?.kelas ?? []).map(row => ({...row, tingkat: selected.tingkat, final: selected.final}));
+        const classes = (selected?.kelas ?? []).map(row => ({...row, tingkat: selected.tingkat, final: selected.final, jadwalId: selected.id, kelasId: row.id}));
         options(kelas, classes.map(row => ({id: row.id, label: row.nama})), 'Semua kelas');
         $('score-level-control').hidden = !perKelas || levels.length < 2;
         $('score-class-control').hidden = !perKelas || classes.length < 2;
         const grid = $('score-groups'), groups = perKelas ? classes : levels;
         grid.dataset.scoreGrid = mode;
-        const key = JSON.stringify([groups, snapshot.minimal_nilai]);
+        const key = JSON.stringify([snapshot.ujian.id, groups, snapshot.minimal_nilai]);
         if (key !== groupKey) {
+            const focus = grid.contains(document.activeElement) ? document.activeElement.dataset : null;
             grid.replaceChildren(...(groups.length ? groups.map(row => card(row, snapshot.minimal_nilai)) : [node('p', 'Belum ada peserta pada kelompok ini.', 'empty')]));
+            if (focus?.rankJadwal) [...grid.querySelectorAll('[data-rank-jadwal]')].find(button =>
+                button.dataset.rankJadwal === focus.rankJadwal && button.dataset.rankKelas === focus.rankKelas)?.focus({preventScroll: true});
             groupKey = key;
+            window.lucide?.createIcons();
         }
+        window.NusaExamRanking?.sync(snapshot.ujian.id);
         const single = classes.find(row => String(row.id) === kelas.value) || selected;
         renderChart(perKelas ? (single ? [single] : []) : levels, snapshot.rentang);
     }
 
     function clear(message = 'Memuat statistik nilai...', revoked = false) {
+        window.NusaExamRanking?.reset();
         snapshot = null; groupKey = '';
         $('score-content').hidden = true; $('score-filters').hidden = true;
         $('score-empty').hidden = false; $('score-empty').textContent = message;
@@ -157,6 +173,10 @@
     }));
     level.addEventListener('change', () => { kelas.value = ''; render(); });
     kelas.addEventListener('change', render);
+    $('score-groups').addEventListener('click', event => {
+        const button = event.target.closest('[data-rank-jadwal]');
+        if (button && snapshot?.ujian) window.NusaExamRanking?.open(snapshot.ujian.id, snapshot.ujian.nama, button);
+    });
 
     window.NusaExamScores = {
         clear,

@@ -17,6 +17,7 @@ use App\Models\Siswa;
 use App\Models\SoalCbt;
 use App\Models\TahunPelajaran;
 use App\Models\UjianCbt;
+use App\Services\Cbt\KeamananUjianService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Hash;
@@ -533,7 +534,8 @@ class UjianSayaTest extends TestCase
 
         $this->actingAs($akun)
             ->post(route('ujian-saya.masuk', $peserta))
-            ->assertRedirect(route('cbt.ujian.show'));
+            ->assertRedirect(route('cbt.ujian.status'));
+        $this->post(route('cbt.ujian.periksa-status'))->assertRedirect(route('cbt.ujian.kerjakan'));
 
         $this->get(route('cbt.ujian.kerjakan'))
             ->assertOk()
@@ -617,15 +619,44 @@ class UjianSayaTest extends TestCase
 
         $this->assertSame('terblokir', $peserta->fresh()->status);
         $this->get(route('cbt.ujian.kerjakan'))
-            ->assertOk()
-            ->assertSee('data-security-held="1"', false)
-            ->assertSee('Ujian sementara ditahan')
-            ->assertSee('Minta pengawas membuka kembali akses ujian Anda.')
-            ->assertSee('inert', false);
+            ->assertRedirect(route('cbt.ujian.status'));
         $this->postJson(route('cbt.ujian.jawaban'), [
             'soal_ujian_cbt_id' => $relasiSoalPertama->id,
             'jawaban' => ['A'],
         ])->assertStatus(409);
+
+        $posisiSesi = $peserta->fresh();
+        $this->post(route('cbt.logout'))->assertRedirect(route('ujian-saya.index'));
+        $this->post(route('ujian-saya.masuk', $peserta))->assertRedirect(route('cbt.ujian.status'));
+        $halamanStatus = $this->get(route('cbt.ujian.status'))->assertOk()
+            ->assertSeeText('Periksa Status Ujian')
+            ->assertSeeText('Menunggu pengawas')
+            ->assertDontSee('Organ pernapasan utama manusia adalah')
+            ->assertDontSee('id="formUjian"', false);
+        if (getenv('CBT_PHONE_FIXTURE')) {
+            file_put_contents(storage_path('logs/cbt-status-audit.html'), $halamanStatus->getContent());
+        }
+        $this->post(route('cbt.ujian.periksa-status'))->assertRedirect(route('cbt.ujian.status'));
+        $this->assertSame('terblokir', $peserta->fresh()->status);
+
+        $petugas = Pengguna::query()->where('username', 'administrator')->firstOrFail();
+        app(KeamananUjianService::class)->bukaTahanan($petugas, $peserta->fresh(), 'Pengawas memeriksa peserta di halaman pemulihan.');
+        $this->post(route('cbt.ujian.periksa-status'))->assertRedirect(route('cbt.ujian.kerjakan'));
+        $this->get(route('cbt.ujian.kerjakan'))->assertOk()
+            ->assertSee('Organ pernapasan utama manusia adalah')
+            ->assertSee('value="oksigen"', false)
+            ->assertSee('data-security-held="0"', false);
+        $this->assertEquals($posisiSesi->waktu_mulai, $peserta->fresh()->waktu_mulai);
+        $this->assertSame($posisiSesi->sesi_ujian_hash, $peserta->fresh()->sesi_ujian_hash);
+        $this->assertSame(1, $peserta->aktivitasKeamananUjianCbt()->where('jenis', 'buka_mode_aman')->count());
+
+        Carbon::setTestNow(now()->addSecond());
+        $this->postJson(route('cbt.ujian.aktivitas-keamanan'), ['peristiwa' => 'keluar'])->assertOk();
+        Carbon::setTestNow(now()->addSeconds(4));
+        $this->postJson(route('cbt.ujian.aktivitas-keamanan'), ['peristiwa' => 'kembali'])
+            ->assertOk()
+            ->assertJsonPath('data.keamanan.jumlah_kejadian', 4);
+        $this->assertSame('terblokir', $peserta->fresh()->status);
 
         Carbon::setTestNow($peserta->waktu_mulai->copy()->addMinutes(91));
         $this->post(route('cbt.ujian.simpan'), [

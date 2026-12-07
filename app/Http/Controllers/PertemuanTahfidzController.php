@@ -3,9 +3,9 @@
 namespace App\Http\Controllers;
 
 use App\Models\KelompokTahfidz;
-use App\Models\PertemuanTahfidz;
 use App\Models\SurahTahfidz;
 use App\Services\Tahfidz\AksesTahfidz;
+use App\Services\Tahfidz\RekapTahfidzService;
 use App\Services\Tahfidz\SetoranTahfidzService;
 use Illuminate\Http\Request;
 
@@ -80,14 +80,13 @@ class PertemuanTahfidzController extends Controller
             ->with('berhasil', 'Setoran berhasil disimpan.')->with('tahfidz_anggota', $setoran->anggota_tahfidz_id);
     }
 
-    public function riwayat(Request $request, int $kelompok, int $anggota)
+    public function riwayat(Request $request, int $kelompok, int $anggota, RekapTahfidzService $rekap)
     {
         $kelompok = $this->kelompok($request, $kelompok);
         $anggota = $kelompok->anggota()->with('siswa:id,nama_lengkap')->findOrFail($anggota);
-        $setoran = $anggota->setoran()->whereHas('pertemuan', fn ($q) => $q->where('kelompok_tahfidz_id', $kelompok->id))
-            ->with(['pertemuan', 'surah', 'penilai:id,nama', 'koreksiTerakhir.pengoreksi:id,nama'])
-            ->orderByDesc(PertemuanTahfidz::select('tanggal')->whereColumn('pertemuan_tahfidz.id', 'setoran_tahfidz.pertemuan_tahfidz_id'))
-            ->latest('id')->paginate(20);
+        $setoran = $rekap->riwayat($kelompok, $anggota)
+            ->with(['pertemuan.kelompok:id,nama', 'surah', 'penilai:id,nama', 'koreksiTerakhir.pengoreksi:id,nama'])
+            ->paginate(20);
 
         return view('tahfidz.riwayat', compact('kelompok', 'anggota', 'setoran'));
     }

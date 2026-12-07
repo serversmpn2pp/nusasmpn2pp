@@ -27,7 +27,7 @@ class StudentExamView extends ConsumerStatefulWidget {
 class _StudentExamViewState extends ConsumerState<StudentExamView>
     with WidgetsBindingObserver {
   final _tokenController = TextEditingController();
-  final _pageController = PageController();
+  PageController _pageController = PageController(keepPage: false);
   final Map<String, TextEditingController> _answerControllers = {};
   final Map<int, Timer> _saveTimers = {};
   final Map<int, int> _revisions = {};
@@ -60,7 +60,20 @@ class _StudentExamViewState extends ConsumerState<StudentExamView>
   DateTime? _localDeadline;
   int _remainingSeconds = 0;
   int _currentQuestion = 0;
+  int? _lastQuestionId;
+  bool _awaitingExamStatus = false;
+  bool _syncingRecovery = false;
+  bool _recoveryHeartbeatPending = false;
   bool _opening = false;
+  bool get _checkingRecovery =>
+      _awaitingExamStatus || _session?.isLocked == true;
+  bool get _canCheckStatus =>
+      !_opening &&
+      !_syncingRecovery &&
+      !_resuming &&
+      !_awayReported &&
+      _appForeground &&
+      _session != null;
   bool _finishing = false;
   bool _automaticFinishStarted = false;
   bool _allowPop = false;
@@ -163,6 +176,10 @@ class _StudentExamViewState extends ConsumerState<StudentExamView>
   Widget build(BuildContext context) {
     final state = ref.watch(studentExamProvider(widget.participantId));
     final data = _session ?? state.value;
+    final showTimer =
+        data?.isRunning == true ||
+        data?.isLocked == true ||
+        (_awaitingExamStatus && _localDeadline != null);
     if (data?.isCompleted == true &&
         data!.security.trackAppSwitch &&
         _journal == null &&
@@ -204,17 +221,21 @@ class _StudentExamViewState extends ConsumerState<StudentExamView>
         backgroundColor: NusaColors.background,
         appBar: AppBar(
           title: Text(
-            data?.isRunning == true || data?.isLocked == true
+            _awaitingExamStatus || data?.isLocked == true
+                ? 'Periksa Status Ujian'
+                : data?.isRunning == true
                 ? 'Ujian'
                 : 'Ujian Saya',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
           ),
           actions: [
-            if (data?.isRunning == true || data?.isLocked == true)
+            if (showTimer)
               Padding(
                 padding: const EdgeInsets.only(right: 12),
                 child: Center(child: _TimerPill(seconds: _remainingSeconds)),
               )
-            else if (!state.isLoading)
+            else if (!state.isLoading && !_awaitingExamStatus)
               IconButton(
                 tooltip: 'Perbarui',
                 onPressed: () {
@@ -246,6 +267,9 @@ class _StudentExamViewState extends ConsumerState<StudentExamView>
   }
 
   Widget _content(StudentExamSession session) {
+    if ((_awaitingExamStatus || session.isLocked) && !session.isCompleted) {
+      return _recoveryPage(session);
+    }
     if (!session.isCompleted &&
         !session.isLocked &&
         (_pickingAnswerFile || _pickerRequestId != null)) {
@@ -274,7 +298,6 @@ class _StudentExamViewState extends ConsumerState<StudentExamView>
       return _draftGate();
     }
     if (session.isRunning) return _running(session);
-    if (session.isLocked) return _locked(session);
     if (session.isCompleted) return _completed(session);
     return _confirmation(session);
   }
@@ -556,28 +579,31 @@ class _StudentExamViewState extends ConsumerState<StudentExamView>
               ? const Center(
                   child: Icon(Icons.phonelink_erase_rounded, size: 48),
                 )
-              : PageView.builder(
-                  key: const Key('student-exam-question-pages'),
-                  controller: _pageController,
-                  physics: const NeverScrollableScrollPhysics(),
-                  itemCount: session.questions.length,
-                  itemBuilder: (context, index) => StudentExamQuestionView(
-                    question: session.questions[index],
-                    statusIndicator: _SaveStatusLabel(
-                      status:
-                          _saveStatuses[session.questions[index].id] ??
-                          _AnswerSaveStatus.saved,
+              : KeyedSubtree(
+                  key: ObjectKey(_pageController),
+                  child: PageView.builder(
+                    key: const Key('student-exam-question-pages'),
+                    controller: _pageController,
+                    physics: const NeverScrollableScrollPhysics(),
+                    itemCount: session.questions.length,
+                    itemBuilder: (context, index) => StudentExamQuestionView(
+                      question: session.questions[index],
+                      statusIndicator: _SaveStatusLabel(
+                        status:
+                            _saveStatuses[session.questions[index].id] ??
+                            _AnswerSaveStatus.saved,
+                      ),
+                      controllerFor: _controllerFor,
+                      onAnswerChanged: (answer) =>
+                          _changeAnswer(session.questions[index], answer),
+                      onDoubtChanged: (value) =>
+                          _changeDoubt(session.questions[index], value),
+                      uploadingFile: _uploadingQuestions.contains(
+                        session.questions[index].id,
+                      ),
+                      onUploadFile: () =>
+                          _pickAndUploadAnswerFile(session.questions[index]),
                     ),
-                    controllerFor: _controllerFor,
-                    onAnswerChanged: (answer) =>
-                        _changeAnswer(session.questions[index], answer),
-                    onDoubtChanged: (value) =>
-                        _changeDoubt(session.questions[index], value),
-                    uploadingFile: _uploadingQuestions.contains(
-                      session.questions[index].id,
-                    ),
-                    onUploadFile: () =>
-                        _pickAndUploadAnswerFile(session.questions[index]),
                   ),
                 ),
         ),
@@ -634,52 +660,83 @@ class _StudentExamViewState extends ConsumerState<StudentExamView>
     ],
   );
 
-  Widget _locked(StudentExamSession session) => ListView(
-    key: const Key('student-exam-locked'),
-    padding: const EdgeInsets.fromLTRB(16, 20, 16, 30),
-    children: [
-      const Icon(Icons.gpp_bad_rounded, size: 74, color: Color(0xFFC0392B)),
-      const SizedBox(height: 14),
-      Text(
-        'Ujian sementara ditahan',
-        textAlign: TextAlign.center,
-        style: Theme.of(context).textTheme.headlineSmall
-            ?.copyWith(color: NusaColors.primary, fontWeight: FontWeight.w900),
-      ),
-      const SizedBox(height: 8),
-      Text(
-        session.security.holdMessage ?? 'Ujian sementara ditahan. Waktu ujian tetap berjalan. Silakan hubungi pengawas.',
-        textAlign: TextAlign.center,
-        style: TextStyle(color: NusaColors.textSecondary, height: 1.45),
-      ),
-      const SizedBox(height: 18),
-      _SafeModeBanner(security: session.security, locked: true),
-      const SizedBox(height: 18),
-      FilledButton.icon(
-        key: const Key('student-exam-check-lock'),
-        onPressed: _opening ? null : _checkLockStatus,
-        icon: _opening
-            ? const SizedBox.square(
-                dimension: 17,
-                child: CircularProgressIndicator(
-                  strokeWidth: 2,
-                  color: Colors.white,
-                ),
-              )
-            : const Icon(Icons.sync_rounded),
-        label: const Text('Periksa Status Ujian'),
-      ),
-      const SizedBox(height: 10),
-      TextButton.icon(
-        onPressed: () => context.pop(),
-        icon: const Icon(Icons.arrow_back_rounded),
-        label: const Text('Kembali ke daftar ujian'),
-      ),
-    ],
-  );
+  Widget _recoveryPage(StudentExamSession session) {
+    final waitingForSupervisor = session.isLocked && session.security.locked;
+    return ListView(
+      key: session.isLocked
+          ? const Key('student-exam-locked')
+          : const Key('student-exam-recovery'),
+      padding: const EdgeInsets.fromLTRB(16, 20, 16, 30),
+      children: [
+        Icon(
+          waitingForSupervisor ? Icons.gpp_bad_rounded : Icons.shield_outlined,
+          size: 64,
+          color: waitingForSupervisor
+              ? const Color(0xFFC0392B)
+              : NusaColors.primary,
+        ),
+        const SizedBox(height: 14),
+        Text(
+          waitingForSupervisor
+              ? 'Ujian sementara ditahan'
+              : 'Ujian sedang berlangsung',
+          textAlign: TextAlign.center,
+          style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+            color: NusaColors.primary,
+            fontWeight: FontWeight.w900,
+          ),
+        ),
+        const SizedBox(height: 8),
+        Text(
+          _syncingRecovery || _session == null
+              ? 'Menyinkronkan catatan Mode Aman...'
+              : _securitySyncPending
+              ? 'Catatan Mode Aman belum tersinkron. Periksa koneksi lalu coba lagi.'
+              : _screenError ??
+                    (waitingForSupervisor
+                        ? 'Menunggu pengawas membuka akses. Waktu ujian tetap berjalan.'
+                        : session.isLocked
+                        ? 'Akses sudah dibuka. Tekan Periksa Status Ujian untuk melanjutkan.'
+                        : 'Periksa status untuk melanjutkan sesi yang sama.'),
+          textAlign: TextAlign.center,
+          style: TextStyle(color: NusaColors.textSecondary, height: 1.45),
+        ),
+        if (waitingForSupervisor) ...[
+          const SizedBox(height: 18),
+          _SafeModeBanner(security: session.security, locked: true),
+        ],
+        const SizedBox(height: 18),
+        FilledButton.icon(
+          key: const Key('student-exam-check-lock'),
+          onPressed: _canCheckStatus ? _checkLockStatus : null,
+          icon: _opening || _syncingRecovery
+              ? const SizedBox.square(
+                  dimension: 17,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: Colors.white,
+                  ),
+                )
+              : const Icon(Icons.sync_rounded),
+          label: const Text('Periksa Status Ujian'),
+        ),
+        const SizedBox(height: 10),
+        TextButton.icon(
+          onPressed: () => context.pop(),
+          icon: const Icon(Icons.arrow_back_rounded),
+          label: const Text('Kembali ke daftar ujian'),
+        ),
+      ],
+    );
+  }
 
   Future<void> _openExam(StudentExamSession session) async {
-    if (_opening) return;
+    if (_opening || _awaitingExamStatus) return;
+    if (session.participant.status == 'sedang_mengerjakan' ||
+        session.isLocked) {
+      await _enterRecovery(session);
+      return;
+    }
     if (session.requiresToken && _tokenController.text.trim().isEmpty) {
       _showMessage(
         'Masukkan token dari pengawas terlebih dahulu.',
@@ -694,12 +751,10 @@ class _StudentExamViewState extends ConsumerState<StudentExamView>
         _navigationGuard.protect(widget.participantId, this);
       }
       final actions = ref.read(studentExamActionsProvider);
-      final result = session.participant.status == 'sedang_mengerjakan'
-          ? await actions.resume(widget.participantId)
-          : await actions.start(
-              widget.participantId,
-              _tokenController.text.trim(),
-            );
+      final result = await actions.start(
+        widget.participantId,
+        _tokenController.text.trim(),
+      );
       if (!mounted) return;
       _activate(result);
     } catch (error) {
@@ -710,8 +765,60 @@ class _StudentExamViewState extends ConsumerState<StudentExamView>
     }
   }
 
+  void _ensureJournal(StudentExamSession session) {
+    if (!session.security.trackAppSwitch || _journal != null) return;
+    _journal = ref.read(examSecurityJournalProvider);
+    _journalReady = _journal!.begin(widget.participantId);
+  }
+
+  Future<void> _enterRecovery(StudentExamSession session) async {
+    setState(() {
+      _awaitingExamStatus = true;
+      _session = session;
+      _remainingSeconds = session.remainingSeconds;
+      _localDeadline = session.remainingSeconds > 0
+          ? DateTime.now().add(Duration(seconds: session.remainingSeconds))
+          : null;
+      _automaticFinishStarted = false;
+    });
+    _countdownTimer?.cancel();
+    if (_localDeadline != null) {
+      _countdownTimer = Timer.periodic(
+        const Duration(seconds: 1),
+        (_) => _updateCountdown(),
+      );
+    }
+    _ensureJournal(session);
+    if (session.security.trackAppSwitch) _scheduleHeartbeat();
+    await _syncRecovery();
+  }
+
+  void _scheduleHeartbeat() {
+    _heartbeatTimer ??= Timer.periodic(
+      const Duration(seconds: 15),
+      (_) => unawaited(_heartbeat()),
+    );
+  }
+
+  Future<void> _syncRecovery() async {
+    if (_syncingRecovery || _journal == null) return;
+    setState(() => _syncingRecovery = true);
+    try {
+      // Finish replaying this session's audit journal before asking for approval.
+      await _flushSecurity();
+    } catch (_) {
+      // The status page shows the failed sync and allows another check.
+    } finally {
+      if (mounted) setState(() => _syncingRecovery = false);
+    }
+  }
+
   void _activate(StudentExamSession session) {
     final serverSession = session;
+    if (_session?.participant.startedAt != session.participant.startedAt) {
+      _lastQuestionId = null;
+      _draftSession = null;
+    }
     final pendingDrafts =
         _session?.participant.startedAt == session.participant.startedAt
         ? {
@@ -743,10 +850,12 @@ class _StudentExamViewState extends ConsumerState<StudentExamView>
     }
     _countdownTimer?.cancel();
     _heartbeatTimer?.cancel();
+    _heartbeatTimer = null;
     _environmentTimer?.cancel();
     _clearAnswerControllers();
     setState(() {
       _session = session;
+      _awaitingExamStatus = false;
       _currentQuestion = 0;
       _remainingSeconds = session.remainingSeconds;
       _localDeadline = DateTime.now().add(
@@ -779,14 +888,9 @@ class _StudentExamViewState extends ConsumerState<StudentExamView>
       );
       unawaited(_checkEnvironment());
     }
-    if ((session.isRunning || session.isLocked) &&
-        session.security.trackAppSwitch &&
-        _journal == null) {
-      _journal = ref.read(examSecurityJournalProvider);
-      _journalReady = _journal!.begin(widget.participantId);
-    }
+    if (session.isRunning || session.isLocked) _ensureJournal(session);
     _syncNavigationGuard();
-    if (session.isLocked) unawaited(_flushSecurity().catchError((Object _) {}));
+    if (session.isLocked) unawaited(_syncRecovery());
     if (session.isCompleted && _journal != null) {
       unawaited(_completeJournal());
     }
@@ -805,12 +909,11 @@ class _StudentExamViewState extends ConsumerState<StudentExamView>
       );
     }
     if (session.isRunning) {
-      _heartbeatTimer = Timer.periodic(
-        const Duration(seconds: 15),
-        (_) => unawaited(_heartbeat()),
-      );
+      _scheduleHeartbeat();
       unawaited(_heartbeat());
       unawaited(_prepareDrafts(serverSession, draftGeneration, pendingDrafts));
+    } else if (session.isLocked && session.security.trackAppSwitch) {
+      _scheduleHeartbeat();
     }
   }
 
@@ -827,6 +930,8 @@ class _StudentExamViewState extends ConsumerState<StudentExamView>
         return;
       }
       final bound = await _draftStore.open(serverSession);
+      final lastQuestionId =
+          _lastQuestionId ?? await _draftStore.lastQuestion(bound);
       final saved = {
         for (final draft in await _draftStore.load(bound))
           draft.questionId: draft,
@@ -871,7 +976,18 @@ class _StudentExamViewState extends ConsumerState<StudentExamView>
           _session?.isRunning != true) {
         return;
       }
+      final lastIndex = questions.indexWhere((q) => q.id == lastQuestionId);
+      final firstIncomplete = questions.indexWhere((q) => !q.isAnswered);
+      final restoredIndex = lastIndex >= 0
+          ? lastIndex
+          : (firstIncomplete >= 0 ? firstIncomplete : 0);
+      final previousController = _pageController;
       setState(() {
+        _currentQuestion = restoredIndex;
+        _pageController = PageController(
+          initialPage: restoredIndex,
+          keepPage: false,
+        );
         _draftSession = bound;
         _draftWrites.clear(); // Restored records have completed durable writes.
         _drafts
@@ -891,6 +1007,14 @@ class _StudentExamViewState extends ConsumerState<StudentExamView>
           _saveStatuses[id] = _AnswerSaveStatus.localSaved;
         }
       });
+      if (previousController.hasClients) {
+        WidgetsBinding.instance.addPostFrameCallback(
+          (_) => previousController.dispose(),
+        );
+      } else {
+        previousController.dispose();
+      }
+      if (questions.isNotEmpty) _rememberQuestion(questions[restoredIndex].id);
       for (final id in restored.keys) {
         _saveTimers[id]?.cancel();
         _saveTimers[id] = Timer(
@@ -995,7 +1119,9 @@ class _StudentExamViewState extends ConsumerState<StudentExamView>
   void _updateCountdown() {
     if (!mounted ||
         _localDeadline == null ||
-        (_session?.isRunning != true && _session?.isLocked != true)) {
+        (!_awaitingExamStatus &&
+            _session?.isRunning != true &&
+            _session?.isLocked != true)) {
       return;
     }
     final remaining = _localDeadline!.difference(DateTime.now()).inSeconds;
@@ -1113,6 +1239,10 @@ class _StudentExamViewState extends ConsumerState<StudentExamView>
   }
 
   Future<void> _heartbeat() async {
+    if (_checkingRecovery) {
+      await _recoveryHeartbeat();
+      return;
+    }
     if (_session?.isRunning != true ||
         !_appForeground ||
         _awayReported ||
@@ -1134,6 +1264,29 @@ class _StudentExamViewState extends ConsumerState<StudentExamView>
       if (mounted) _applySecurityUpdate(update, notify: false);
     } catch (_) {
       // Heartbeat bersifat best effort dan tidak mengganggu pengerjaan.
+    }
+  }
+
+  Future<void> _recoveryHeartbeat() async {
+    if (_recoveryHeartbeatPending ||
+        !_canCheckStatus ||
+        _session?.security.trackAppSwitch != true) {
+      return;
+    }
+    _recoveryHeartbeatPending = true;
+    try {
+      await _flushSecurity();
+      if (!mounted || !_canCheckStatus || !_checkingRecovery) return;
+      final update = await ref
+          .read(studentExamActionsProvider)
+          .securityEvent(widget.participantId, 'heartbeat');
+      if (mounted && _checkingRecovery && !_opening) {
+        _applySecurityUpdate(update, notify: false);
+      }
+    } catch (_) {
+      // Checking again retries on the same page; a heartbeat never opens the paper.
+    } finally {
+      _recoveryHeartbeatPending = false;
     }
   }
 
@@ -1198,7 +1351,6 @@ class _StudentExamViewState extends ConsumerState<StudentExamView>
       );
     });
     if (locked) {
-      _heartbeatTimer?.cancel();
       _environmentTimer?.cancel();
       for (final timer in _saveTimers.values) {
         timer.cancel();
@@ -1226,20 +1378,23 @@ class _StudentExamViewState extends ConsumerState<StudentExamView>
   }
 
   Future<void> _checkLockStatus() async {
-    if (_opening) return;
+    if (!_canCheckStatus) return;
+    final session = _session!;
     setState(() => _opening = true);
     try {
+      await _flushSecurity();
+      if (!mounted || !_appForeground || _resuming || _awayReported) return;
+      if (!await _applyPlatformSecurity(session) || !mounted) return;
       final result = await ref
           .read(studentExamActionsProvider)
           .resume(widget.participantId);
       if (!mounted) return;
       _activate(result);
-      _showMessage(
-        result.isRunning
-            ? 'Ujian sudah dibuka oleh pengawas. Silakan lanjutkan.'
-            : 'Ujian masih ditahan. Hubungi pengawas.',
-        error: result.isLocked,
-      );
+      if (result.isRunning && (session.isLocked || session.security.locked)) {
+        _showMessage('Ujian sudah dibuka oleh pengawas. Silakan lanjutkan.');
+      } else if (result.isLocked) {
+        _showMessage('Ujian masih ditahan. Hubungi pengawas.', error: true);
+      }
     } catch (error) {
       if (mounted) _showMessage(_message(error), error: true);
     } finally {
@@ -2035,9 +2190,28 @@ class _StudentExamViewState extends ConsumerState<StudentExamView>
     }
   }
 
+  void _rememberQuestion(int questionId) {
+    _lastQuestionId = questionId;
+    if (_draftSession case final bound?) {
+      unawaited(
+        _draftStore
+            .rememberQuestion(bound, questionId)
+            .catchError((Object _) {}),
+      );
+    }
+  }
+
   void _goToQuestion(int index) {
-    if (index < 0 || index >= (_session?.questions.length ?? 0)) return;
+    final session = _session;
+    if (session == null ||
+        !session.isRunning ||
+        !_pageController.hasClients ||
+        index < 0 ||
+        index >= session.questions.length) {
+      return;
+    }
     setState(() => _currentQuestion = index);
+    _rememberQuestion(session.questions[index].id);
     _pageController.animateToPage(
       index,
       duration: const Duration(milliseconds: 220),

@@ -602,12 +602,12 @@
                                     <div class="student-exam-hold-note">Ujian sementara ditahan. Hubungi pengawas untuk membuka kembali akses.</div>
                                 @endif
 
-                                @if ($bagian['kelas'] === 'is-active' && in_array($peserta->status, ['aktif', 'sedang_mengerjakan'], true))
+                                @if ($bagian['kelas'] === 'is-active' && in_array($peserta->status, ['aktif', 'sedang_mengerjakan', 'terblokir'], true))
                                     @php
-                                        $sedangMengerjakan = $peserta->status === 'sedang_mengerjakan';
-                                        $memerlukanToken = (bool) $ujian?->jenisUjianCbt?->memerlukan_token && ! $sedangMengerjakan;
+                                        $melanjutkan = in_array($peserta->status, ['sedang_mengerjakan', 'terblokir'], true);
+                                        $memerlukanToken = (bool) $ujian?->jenisUjianCbt?->memerlukan_token && ! $melanjutkan;
                                     @endphp
-                                    <form class="student-exam-access {{ $sedangMengerjakan ? 'is-resume' : '' }}" action="{{ route('ujian-saya.masuk', $peserta) }}" method="POST">
+                                    <form class="student-exam-access {{ $melanjutkan ? 'is-resume' : '' }}" action="{{ route('ujian-saya.masuk', $peserta) }}" method="POST">
                                         @csrf
                                         @if ($memerlukanToken)
                                             <div class="student-exam-token">
@@ -624,7 +624,7 @@
                                             </div>
                                         @endif
                                         <button type="submit" class="button button-primary student-exam-enter">
-                                            {{ $sedangMengerjakan ? 'Lanjutkan Ujian' : 'Masuk Ujian' }}
+                                            {{ $melanjutkan ? 'Lanjutkan Ujian' : 'Masuk Ujian' }}
                                         </button>
                                     </form>
                                 @endif

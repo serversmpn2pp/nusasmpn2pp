@@ -14,6 +14,25 @@ class MonitoringUjianTvController extends Controller
         return view('monitoring-ujian-tv.index');
     }
 
+    public function peringkat(Request $request, MonitoringUjianTvService $service, StatistikUjianTvService $statistik)
+    {
+        $pengguna = $request->user();
+        abort_unless($pengguna->aktif && ! $pengguna->akunSiswa() && ! $pengguna->akunOrangTua()
+            && ($pengguna->pegawai_id ? $pengguna->pegawai?->aktif : $pengguna->administrator()), 403);
+
+        $data = $request->validate([
+            'ujian_nilai' => ['required', 'string', 'regex:/\A[a-f0-9]{64}\z/'],
+            'jadwal_id' => ['required', 'integer', 'min:1'],
+            'kelas_id' => ['nullable', 'integer', 'min:1'],
+        ]);
+        $kegiatan = $service->kegiatan((int) $request->attributes->get('monitor_tv')->kegiatan_ujian_cbt_id);
+
+        return response()->json($statistik->peringkat(
+            $kegiatan, $pengguna, $data['ujian_nilai'], (int) $data['jadwal_id'],
+            isset($data['kelas_id']) ? (int) $data['kelas_id'] : null,
+        ))->header('Cache-Control', 'private, no-store');
+    }
+
     public function data(Request $request, MonitoringUjianTvService $service, StatistikUjianTvService $statistik)
     {
         $data = $request->validate([

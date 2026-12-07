@@ -15,21 +15,21 @@ class LaporanPresensiSiswaService
 {
     private const DAFTAR_PERIODE = ['harian', 'bulanan', 'semester', 'rentang'];
 
-    public function bangun(Request $request): array
+    public function bangun(Request $request, bool $wajibKelas = false): array
     {
         $pengguna = $request->user();
         $cakupanWaliKelas = $pengguna?->membatasiCakupanWaliKelas() ?? false;
         $kelasWaliIds = $cakupanWaliKelas ? $pengguna->kelasWaliIds() : [];
         $data = $request->validate([
             'tahun_pelajaran_id' => ['nullable', 'integer', 'exists:tahun_pelajaran,id'],
-            'kelas_id' => ['nullable', 'integer', 'exists:kelas,id'],
+            'kelas_id' => [$wajibKelas ? 'required' : 'nullable', 'integer', 'exists:kelas,id'],
             'periode' => ['nullable', Rule::in(self::DAFTAR_PERIODE)],
             'tanggal' => ['nullable', 'date'],
             'bulan' => ['nullable', 'date_format:Y-m'],
             'semester' => ['nullable', Rule::in(['ganjil', 'genap'])],
             'tanggal_mulai' => ['nullable', 'date'],
             'tanggal_selesai' => ['nullable', 'date', 'after_or_equal:tanggal_mulai'],
-        ]);
+        ], ['kelas_id.required' => 'Pilih satu kelas untuk mencetak rekap presensi.']);
 
         $daftarTahunPelajaran = TahunPelajaran::query()
             ->when($cakupanWaliKelas, fn ($query) => $query->whereHas('kelas', fn ($query) => $query->whereIn('id', $kelasWaliIds)))
@@ -42,6 +42,14 @@ class LaporanPresensiSiswaService
                 ->orderBy('tingkat')->orderBy('nama')->get()
             : collect();
         $kelasId = $this->ambilKelasId($data['kelas_id'] ?? null, $daftarKelas);
+        if ($wajibKelas) {
+            abort_if(
+                ! $kelasId || (isset($data['tahun_pelajaran_id']) && (int) $data['tahun_pelajaran_id'] !== $tahunPelajaranId),
+                404,
+                'Kelas tidak ditemukan pada cakupan laporan ini.',
+            );
+        }
+
         $periode = $data['periode'] ?? 'bulanan';
         $semester = $data['semester'] ?? $this->semesterSaatIni();
         $rentang = $this->ambilRentangTanggal($data, $periode, $semester, $tahunPelajaran);

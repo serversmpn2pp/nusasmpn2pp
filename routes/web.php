@@ -284,6 +284,8 @@ Route::middleware(['auth', 'identitas_sesi', 'kata_sandi_bukan_default', SesiPen
         Route::post('keluar', [AksesUjianCbtController::class, 'logout'])->name('logout');
         Route::get('ujian', [AksesUjianCbtController::class, 'show'])->name('ujian.show');
         Route::post('ujian/mulai', [AksesUjianCbtController::class, 'mulai'])->name('ujian.mulai');
+        Route::get('ujian/periksa-status', [AksesUjianCbtController::class, 'statusPemulihan'])->name('ujian.status');
+        Route::post('ujian/periksa-status', [AksesUjianCbtController::class, 'periksaStatus'])->name('ujian.periksa-status');
         Route::get('ujian/kerjakan', [AksesUjianCbtController::class, 'kerjakan'])->name('ujian.kerjakan');
         Route::post('ujian/aktivitas-keamanan', [AksesUjianCbtController::class, 'aktivitasKeamanan'])
             ->middleware('throttle:120,1,cbt-keamanan-web:')
@@ -306,6 +308,9 @@ Route::middleware(['auth', 'identitas_sesi'])->group(function () {
     Route::put('ganti-kata-sandi', [AutentikasiController::class, 'updateKataSandi'])->name('kata-sandi.update');
 
     Route::middleware('kata_sandi_bukan_default')->group(function () {
+        Route::get('monitoring-ujian-tv/peringkat', [MonitoringUjianTvController::class, 'peringkat'])
+            ->defaults('jenis_monitor', 'ujian')->middleware(['akun_pegawai', PastikanMonitorTv::class])
+            ->name('monitoring-ujian-tv.peringkat');
         Route::middleware(['admin', 'throttle:30,1,monitor-kelola:'])->group(function () {
             Route::get('perangkat-monitoring', [PerangkatMonitoringController::class, 'index'])->name('perangkat-monitoring.index');
             Route::post('perangkat-monitoring', [PerangkatMonitoringController::class, 'store'])->name('perangkat-monitoring.store');
@@ -1415,6 +1420,9 @@ Route::middleware(['auth', 'identitas_sesi'])->group(function () {
         Route::get('laporan-absensi/export', [LaporanAbsensiController::class, 'exportExcel'])
             ->middleware('izin:laporan.export')
             ->name('laporan-absensi.export');
+        Route::get('laporan-absensi/rekap-sia.pdf', [LaporanAbsensiController::class, 'cetakRekapSia'])
+            ->middleware(['izin:absensi.laporan', 'izin:laporan.export'])
+            ->name('laporan-absensi.cetak-rekap-sia');
         Route::get('laporan-absensi/{anggotaKelas}/rincian', [LaporanAbsensiController::class, 'show'])
             ->middleware('izin:absensi.laporan')
             ->name('laporan-absensi.show');

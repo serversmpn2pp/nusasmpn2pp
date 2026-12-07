@@ -14,6 +14,11 @@ class AksesTahfidz
         return $this->akunBerwenang($pengguna) && $pengguna->memilikiIzin('tahfidz.kelola');
     }
 
+    public function pindah(Pengguna $pengguna): bool
+    {
+        return $this->akunBerwenang($pengguna) && $pengguna->memilikiIzin('tahfidz.perpindahan');
+    }
+
     public function lihat(Pengguna $pengguna): bool
     {
         return $this->akunBerwenang($pengguna) && ($this->kelola($pengguna)

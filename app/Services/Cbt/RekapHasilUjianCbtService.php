@@ -101,12 +101,13 @@ class RekapHasilUjianCbtService
         ];
     }
 
-    public function untukStatistik(UjianCbt $ujianCbt): Collection
+    public function untukStatistik(UjianCbt $ujianCbt, ?int $kelasId = null): Collection
     {
         [, $otomatisIds, $manualIds, $bobotTotal] = $this->petaSoal($ujianCbt);
         $peserta = $ujianCbt->pesertaUjianCbt()
             ->where('status', '!=', 'nonaktif')
-            ->whereHas('kelasUjianCbt', fn ($query) => $query->where('ujian_cbt_id', $ujianCbt->id)->whereHas('kelas'))
+            ->whereHas('kelasUjianCbt', fn ($query) => $query->where('ujian_cbt_id', $ujianCbt->id)->whereHas('kelas')
+                ->when($kelasId !== null, fn ($kelas) => $kelas->where('kelas_id', $kelasId)))
             ->select(['id', 'kelas_ujian_cbt_id', 'status', 'status_kehadiran_ujian', 'status_susulan', 'waktu_mulai'])
             ->with('kelasUjianCbt:id,kelas_id', 'kelasUjianCbt.kelas:id,nama')
             ->withCount([

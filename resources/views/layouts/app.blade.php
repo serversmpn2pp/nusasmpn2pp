@@ -2250,15 +2250,24 @@
                 }
             }
 
-            if ($penggunaAktif && ! $pakaiSidebarSiswa && ! $pakaiSidebarOrangTua
-                && app(\App\Services\Tahfidz\AksesTahfidz::class)->lihat($penggunaAktif)) {
-                $menuTahfidz = [
-                    ['label' => 'Tahfidz', 'route' => 'tahfidz.index',
-                        'active' => ['tahfidz.index', 'tahfidz.show', 'tahfidz.create', 'tahfidz.edit', 'tahfidz.surah', 'tahfidz.anggota.*', 'tahfidz.pertemuan.*', 'tahfidz.kolektif.*', 'tahfidz.rekap.*', 'tahfidz.wisuda.*'],
-                        'initial' => 'TH', 'icon' => 'book-open', 'izin' => null, 'subgroup' => 'Penilaian'],
-                    ['label' => 'Rapor Tahfidz', 'route' => 'tahfidz.rapor.index', 'active' => ['tahfidz.rapor.*'],
-                        'initial' => 'RT', 'icon' => 'file-text', 'izin' => null, 'subgroup' => 'Penilaian'],
-                ];
+            $menuTahfidz = [];
+            if ($penggunaAktif && ! $pakaiSidebarSiswa && ! $pakaiSidebarOrangTua) {
+                $aksesTahfidz = app(\App\Services\Tahfidz\AksesTahfidz::class);
+                if ($aksesTahfidz->lihat($penggunaAktif)) {
+                    $menuTahfidz = [
+                        ['label' => 'Tahfidz', 'route' => 'tahfidz.index',
+                            'active' => ['tahfidz.index', 'tahfidz.show', 'tahfidz.create', 'tahfidz.edit', 'tahfidz.surah', 'tahfidz.anggota.*', 'tahfidz.pertemuan.*', 'tahfidz.kolektif.*', 'tahfidz.rekap.*', 'tahfidz.wisuda.*'],
+                            'initial' => 'TH', 'icon' => 'book-open', 'izin' => null, 'subgroup' => 'Penilaian'],
+                        ['label' => 'Rapor Tahfidz', 'route' => 'tahfidz.rapor.index', 'active' => ['tahfidz.rapor.*'],
+                            'initial' => 'RT', 'icon' => 'file-text', 'izin' => null, 'subgroup' => 'Penilaian'],
+                    ];
+                }
+                if ($aksesTahfidz->pindah($penggunaAktif)) {
+                    $menuTahfidz[] = ['label' => 'Perpindahan Tahfidz', 'route' => 'tahfidz.perpindahan.index',
+                        'active' => ['tahfidz.perpindahan.*'], 'initial' => 'PT', 'icon' => 'arrow-right-left', 'izin' => null, 'subgroup' => 'Penilaian'];
+                }
+            }
+            if ($menuTahfidz) {
                 $bagianAkademik = array_search('akademik', array_column($semuaSidebarSections, 'id'), true);
                 if ($bagianAkademik !== false) {
                     $semuaSidebarSections[$bagianAkademik]['items'] = [...$semuaSidebarSections[$bagianAkademik]['items'], ...$menuTahfidz];

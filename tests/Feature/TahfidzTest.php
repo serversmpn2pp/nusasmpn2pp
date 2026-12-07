@@ -163,12 +163,156 @@ class TahfidzTest extends TestCase
         $this->assertDatabaseCount('anggota_tahfidz', 2);
     }
 
+    public function test_admin_dapat_mendelegasikan_perpindahan_kepada_akun_wakil_humas_tanpa_izin_nilai(): void
+    {
+        [$tahun, $siswa] = $this->sekolah();
+        $waka = $this->akunPegawai('Wakil Humas Uji');
+        $wakilHumas = Peran::where('kode', 'wakil_pimpinan_humas')->sole();
+        $petugas = Peran::where('kode', 'petugas_perpindahan_tahfidz')->sole();
+        $waka->daftarPeran()->attach($wakilHumas);
+        $asal = $this->kelompok($tahun, $this->akunPegawai('Pembimbing Asal'), 'Kelompok Asal');
+        $tujuan = $this->kelompok($tahun, $this->akunPegawai('Pembimbing Tujuan'), 'Kelompok Tujuan');
+        $index = route('tahfidz.perpindahan.index');
+        $store = route('tahfidz.perpindahan.store');
+        $aturRole = route('akun-pegawai.peran.update', $waka);
+        $menu = 'data-sidebar-search-text="akademik penilaian perpindahan tahfidz"';
+        $this->get($index)->assertRedirect(route('login'));
+        $this->actingAs($waka)->get(route('beranda'))->assertOk()->assertDontSee($menu, false);
+        $this->get($index)->assertForbidden();
+        $this->post($store)->assertForbidden();
+
+        $this->actingAs($this->admin())->patch($aturRole, ['peran_ids' => [$wakilHumas->id, $petugas->id]])->assertSessionHasNoErrors();
+        $this->putAnggota($asal, [$siswa[0]->id])->assertSessionHasNoErrors();
+        $this->assertSame(['tahfidz.perpindahan'], $petugas->izin()->pluck('kode')->all());
+        $this->assertTrue($waka->fresh()->memilikiPeran('wakil_pimpinan_humas'));
+        $this->actingAs($waka->fresh())->get($index)->assertOk()->assertSee($menu, false);
+        $this->get(route('tahfidz.index'))->assertForbidden();
+        $this->get(route('tahfidz.rapor.index'))->assertForbidden();
+        $this->get(route('tahfidz.anggota.edit', $asal))->assertForbidden();
+        $this->post(route('tahfidz.pertemuan.store', $asal))->assertForbidden();
+        $this->post($store, $this->isianPerpindahan($asal->fresh(), $tujuan, $siswa[0]))
+            ->assertSessionHasNoErrors()->assertRedirect();
+        $this->assertDatabaseHas('perpindahan_tahfidz', ['oleh_pengguna_id' => $waka->id, 'nama_petugas' => $waka->nama]);
+
+        $this->actingAs($this->admin())->patch($aturRole, ['peran_ids' => [$wakilHumas->id]])->assertSessionHasNoErrors();
+        $this->actingAs($waka->fresh())->get($index)->assertForbidden();
+        $this->post($store)->assertForbidden();
+    }
+
+    public function test_pindah_menjaga_setoran_dan_menampilkan_capaian_pada_pembimbing_baru(): void
+    {
+        $this->travelTo(now()->setDate(2026, 11, 11)->setTime(9, 0));
+        [$tahun, $siswa] = $this->sekolah();
+        $guruAsal = $this->akunPegawai('Penilai Asal');
+        $guruTujuan = $this->akunPegawai('Penilai Baru');
+        $asal = $this->kelompok($tahun, $guruAsal, 'Kelompok Al-Ikhlas');
+        $tujuan = $this->kelompok($tahun, $guruTujuan, 'Kelompok An-Nas');
+        $this->actingAs($this->koordinator());
+        $this->putAnggota($asal, [$siswa[0]->id])->assertSessionHasNoErrors();
+        $this->putAnggota($tujuan, [$siswa[1]->id])->assertSessionHasNoErrors();
+        $anggotaLama = $asal->anggotaAktif()->sole();
+        $asalPertemuan = $asal->pertemuan()->create(['tanggal' => '2026-11-04']);
+        $setoran = $asalPertemuan->setoran()->create([
+            'anggota_tahfidz_id' => $anggotaLama->id, 'nomor_surah' => 112, 'nilai' => 90,
+            'penilai_id' => $guruAsal->id, 'catatan' => 'Catatan internal pembimbing asal.',
+            'token_setoran' => (string) Str::uuid(),
+        ]);
+        $kelasId = $siswa[0]->anggotaKelas()->sole()->kelas_id;
+
+        $param = ['tahun' => $tahun->id, 'kelompok_asal_id' => $asal->id, 'kelompok_tujuan_id' => $tujuan->id];
+        $this->capture('perpindahan', $this->get(route('tahfidz.perpindahan.index', $param))
+            ->assertOk()->assertSeeText('Pindahkan siswa')->assertSeeText($guruTujuan->nama));
+        $store = route('tahfidz.perpindahan.store');
+        $this->post($store, $this->isianPerpindahan($asal->fresh(), $tujuan->fresh(), $siswa[0]) + ['alasan' => 'Penyesuaian pembimbing.'])
+            ->assertSessionHasNoErrors()->assertRedirect();
+        $this->get(route('tahfidz.perpindahan.index', $param))->assertOk()->assertSeeText('Penyesuaian pembimbing.');
+        $anggotaBaru = $tujuan->anggotaAktif()->where('siswa_id', $siswa[0]->id)->sole();
+        $this->assertFalse($anggotaLama->fresh()->aktif);
+        $this->assertSame($kelasId, $siswa[0]->anggotaKelas()->sole()->kelas_id);
+        $this->assertDatabaseCount('setoran_tahfidz', 1);
+        $this->assertDatabaseHas('setoran_tahfidz', [
+            'id' => $setoran->id, 'anggota_tahfidz_id' => $anggotaLama->id, 'pertemuan_tahfidz_id' => $asalPertemuan->id,
+            'penilai_id' => $guruAsal->id, 'nilai' => 90,
+        ]);
+
+        $this->actingAs($guruTujuan)->get(route('tahfidz.rekap.kelompok', $tujuan))
+            ->assertOk()->assertViewHas('baris', fn ($baris) => $baris->firstWhere('anggota.id', $anggotaBaru->id)['sudah'] === 1);
+        $this->get(route('tahfidz.anggota.riwayat', [$tujuan, $anggotaBaru]))
+            ->assertOk()->assertSeeText('Asal: Kelompok Al-Ikhlas')->assertSeeText($guruAsal->nama)
+            ->assertSee('>90</strong>', false)->assertDontSeeText('Catatan internal pembimbing asal.');
+        $this->get(route('tahfidz.anggota.riwayat', [$asal, $anggotaLama]))->assertNotFound();
+        $tujuanPertemuan = $tujuan->pertemuan()->create(['tanggal' => '2026-11-11']);
+        $this->get(route('tahfidz.kolektif.index', ['kelompok' => $tujuan, 'pertemuan' => $tujuanPertemuan, 'siswa' => $anggotaBaru->id, 'surah' => [112]]))
+            ->assertOk()->assertViewHas('terakhir', fn ($acuan) => $acuan->get($anggotaBaru->id)->get(112)->nilai === '90.00');
+        $this->post(route('tahfidz.setoran.store', [$tujuan, $tujuanPertemuan]), [
+            'anggota_tahfidz_id' => $anggotaBaru->id, 'nomor_surah' => 112, 'nilai' => 96, 'token_setoran' => (string) Str::uuid(),
+        ])->assertSessionHasNoErrors();
+        $this->get(route('tahfidz.rekap.siswa', [$tujuan, $anggotaBaru]))
+            ->assertOk()->assertViewHasAll(['sudah' => 1, 'jumlahSetoran' => 2])->assertSee('>96</strong>', false);
+
+        $this->actingAs($guruAsal)->get(route('tahfidz.anggota.riwayat', [$asal, $anggotaLama]))
+            ->assertOk()->assertSeeText('Catatan internal pembimbing asal.')->assertDontSee('>96</strong>', false);
+        $this->post(route('tahfidz.setoran.store', [$asal, $asalPertemuan]), [
+            'anggota_tahfidz_id' => $anggotaLama->id, 'nomor_surah' => 112, 'nilai' => 95, 'token_setoran' => (string) Str::uuid(),
+        ])->assertSessionHasErrors('anggota_tahfidz_id');
+
+        $this->actingAs($this->koordinator())->post($store, $this->isianPerpindahan($tujuan->fresh(), $asal->fresh(), $siswa[0]))
+            ->assertSessionHasNoErrors();
+        $this->assertTrue($anggotaLama->fresh()->aktif);
+        $this->assertFalse($anggotaBaru->fresh()->aktif);
+        $this->assertDatabaseCount('anggota_tahfidz', 3);
+        $this->assertDatabaseCount('setoran_tahfidz', 2);
+    }
+
+    public function test_tukar_siswa_bersifat_utuh_dan_menolak_kelompok_atau_daftar_yang_tidak_valid(): void
+    {
+        [$tahun, $siswa] = $this->sekolah();
+        [$tahunLain] = $this->sekolah('2025/2026', false);
+        $guru = $this->akunPegawai('Pembimbing Tukar');
+        $asal = $this->kelompok($tahun, $guru, 'Kelompok Satu');
+        $tujuan = $this->kelompok($tahun, $guru, 'Kelompok Dua');
+        $lain = $this->kelompok($tahunLain, $guru, 'Kelompok Tahun Lalu');
+        $this->actingAs($this->koordinator());
+        $this->putAnggota($asal, [$siswa[0]->id])->assertSessionHasNoErrors();
+        $this->putAnggota($tujuan, [$siswa[1]->id])->assertSessionHasNoErrors();
+        $asal->refresh();
+        $tujuan->refresh();
+        $store = route('tahfidz.perpindahan.store');
+        $data = $this->isianPerpindahan($asal, $tujuan, $siswa[0], $siswa[1]);
+
+        $this->post($store, [...$data, 'kelompok_tujuan_id' => $asal->id])->assertSessionHasErrors('kelompok_tujuan_id');
+        $this->post($store, [...$data, 'kelompok_tujuan_id' => $lain->id])->assertSessionHasErrors('kelompok_tujuan_id');
+        $this->post($store, [...$data, 'siswa_penukar_id' => $siswa[2]->id])->assertSessionHasErrors('siswa_penukar_id');
+        $this->assertSame($siswa[0]->id, $asal->anggotaAktif()->sole()->siswa_id);
+        $this->assertSame($siswa[1]->id, $tujuan->anggotaAktif()->sole()->siswa_id);
+        $this->assertDatabaseCount('perpindahan_tahfidz', 0);
+
+        $this->ubahStatus($tujuan, false)->assertSessionHasNoErrors();
+        $this->post($store, $data)->assertSessionHasErrors('kelompok_tujuan_id');
+        $this->ubahStatus($tujuan->fresh(), true)->assertSessionHasNoErrors();
+        $this->post($store, $data)->assertSessionHasErrors('versi');
+        $this->assertDatabaseCount('perpindahan_tahfidz', 0);
+        $this->assertSame($siswa[0]->id, $asal->anggotaAktif()->sole()->siswa_id);
+        $this->assertSame($siswa[1]->id, $tujuan->anggotaAktif()->sole()->siswa_id);
+
+        $data = $this->isianPerpindahan($asal->fresh(), $tujuan->fresh(), $siswa[0], $siswa[1]);
+        $this->post($store, $data)->assertSessionHasNoErrors()->assertRedirect();
+        $this->post($store, $data)->assertSessionHasErrors('versi');
+        $this->assertSame($siswa[1]->id, $asal->anggotaAktif()->sole()->siswa_id);
+        $this->assertSame($siswa[0]->id, $tujuan->anggotaAktif()->sole()->siswa_id);
+        $this->assertDatabaseCount('perpindahan_tahfidz', 1);
+        $this->assertDatabaseHas('perpindahan_tahfidz', ['siswa_id' => $siswa[0]->id, 'siswa_penukar_id' => $siswa[1]->id]);
+        $param = ['tahun' => $tahun->id, 'mode' => 'tukar', 'kelompok_asal_id' => $asal->id, 'kelompok_tujuan_id' => $tujuan->id];
+        $this->capture('pertukaran', $this->get(route('tahfidz.perpindahan.index', $param))
+            ->assertOk()->assertSeeText('Tukar kedua siswa')->assertSeeText('1 catatan'));
+    }
+
     public function test_master_surah_lengkap_dan_izin_tidak_memberi_akses_kepada_siswa_atau_orang_tua(): void
     {
         $this->get(route('tahfidz.index'))->assertRedirect(route('login'));
         [$tahun, $siswa] = $this->sekolah();
         $role = Peran::where('kode', 'koordinator_tahfidz')->sole();
-        $this->assertSame(['tahfidz.kelola'], $role->izin()->pluck('kode')->all());
+        $this->assertEqualsCanonicalizing(['tahfidz.kelola', 'tahfidz.perpindahan'], $role->izin()->pluck('kode')->all());
         $this->assertSame(range(78, 114), DB::table('surah_tahfidz')->orderBy('nomor')->pluck('nomor')->all());
         $this->assertDatabaseHas('surah_tahfidz', ['nomor' => 112, 'nama' => 'Al-Ikhlas']);
         $pelajar = Pengguna::create(['nama' => 'Pelajar Tahfidz', 'username' => 'tahfidz.siswa', 'siswa_id' => $siswa[0]->id,
@@ -180,6 +324,8 @@ class TahfidzTest extends TestCase
             $akun->daftarPeran()->attach($role);
             $this->actingAs($akun)->get(route('tahfidz.index'))->assertForbidden();
             $this->post(route('tahfidz.store'), [])->assertForbidden();
+            $this->get(route('tahfidz.perpindahan.index'))->assertForbidden();
+            $this->post(route('tahfidz.perpindahan.store'))->assertForbidden();
         }
         $koordinator = $this->koordinator();
         $koordinator->pegawai->update(['aktif' => false]);
@@ -705,6 +851,14 @@ class TahfidzTest extends TestCase
     {
         return $this->put(route('tahfidz.update', $kelompok), ['nama' => $kelompok->nama, 'aktif' => $aktif,
             'pembimbing_pegawai_id' => $kelompok->pembimbing_pegawai_id, 'versi' => $kelompok->versi]);
+    }
+
+    private function isianPerpindahan(KelompokTahfidz $asal, KelompokTahfidz $tujuan, Siswa $siswa, ?Siswa $penukar = null): array
+    {
+        return ['tahun' => $asal->tahun_pelajaran_id, 'mode' => $penukar ? 'tukar' : 'pindah',
+            'kelompok_asal_id' => $asal->id, 'kelompok_tujuan_id' => $tujuan->id,
+            'versi_asal' => $asal->versi, 'versi_tujuan' => $tujuan->versi,
+            'siswa_id' => $siswa->id, 'siswa_penukar_id' => $penukar?->id];
     }
 
     private function capture(string $nama, TestResponse $response): void

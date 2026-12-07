@@ -2,6 +2,12 @@
 
 Di **Kehadiran > Laporan Presensi**, pilih tahun pelajaran, kelas, serta periode harian, bulanan, semester, atau rentang tanggal. Tombol **Rincian** tersedia di bawah identitas setiap siswa pada tabel desktop dan bagian bawah baris siswa di HP.
 
+## Cetak rekap S/I/A satu kelas
+
+Pilih satu kelas dan periode, lalu tekan **Tampilkan > Cetak Rekap S/I/A**. PDF A4 terbuka di tab baru dan dapat langsung dicetak atau diunduh. Dokumen memuat periode, nama setiap siswa, hari Sakit (S), Izin (I), Alfa (A), serta total per siswa dan kelas. Angka mengikuti laporan yang sama, termasuk pengecualian presensi dan aturan alfa otomatis. Jika tabel berlanjut ke halaman berikutnya, judul kolom diulang.
+
+Akun memerlukan izin `absensi.laporan` dan `laporan.export`. Cakupan wali kelas tetap berlaku, dan permintaan tanpa satu kelas yang sah tidak mencetak semua kelas. PDF dibuat saat diminta dan tidak disimpan di server. Saat memasang perubahan, jalankan `composer install` agar renderer PDF tersedia; tidak ada migrasi khusus fitur ini.
+
 Rincian mengikuti periode yang dipilih dan menampilkan hari/tanggal, status hadir/sakit/izin/alfa, jam datang/pulang, menit terlambat, catatan petugas, serta pulang cepat jika tercatat. Ringkasan menunjukkan jumlah hari tiap status, jumlah kejadian terlambat, dan total menit terlambat.
 
 Filter **Status / kejadian** memilih semua hari, sakit, izin, alfa, terlambat, hadir, atau belum dikonfirmasi. Filter terlambat memilih catatan dengan `menit_terlambat > 0`; siswa tersebut tetap berstatus hadir. Ringkasan periode tidak berubah ketika rincian difilter. Reset dan tombol kembali mempertahankan periode awal.

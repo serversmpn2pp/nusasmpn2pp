@@ -79,6 +79,7 @@ class UjianSayaMobileService
         return [
             'mode' => 'konfirmasi',
             'waktu_server' => now()->toISOString(),
+            'sisa_detik' => $peserta->status === 'sedang_mengerjakan' ? $this->hitungSisaDetik($peserta) : null,
             'peserta' => $this->ringkasPeserta($peserta),
             'ujian' => $this->ringkasUjian($peserta),
             'kemajuan' => $this->ringkasKemajuan($peserta),

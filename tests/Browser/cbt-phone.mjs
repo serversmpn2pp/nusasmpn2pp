@@ -1,10 +1,11 @@
-// Export the isolated Blade fixture with CBT_PHONE_FIXTURE=1 php artisan test --filter=test_paket_simulasi.
+// Export both fixtures with CBT_PHONE_FIXTURE=1 and the test_paket_simulasi and test_siswa_masuk_dan_melanjutkan_ujian tests.
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { resolve, extname, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE ? pathToFileURL(process.env.PLAYWRIGHT_MODULE).href : 'playwright');
 const html = await readFile('storage/logs/cbt-phone-audit.html', 'utf8');
+const statusHtml = await readFile('storage/logs/cbt-status-audit.html', 'utf8');
 const browser = await chromium.launch({ headless:true, channel:process.env.PLAYWRIGHT_CHANNEL || undefined });
 try {
     const page = await browser.newPage({ viewport:{ width:390, height:844 }, isMobile:true, hasTouch:true });
@@ -16,6 +17,10 @@ try {
     await page.route('**/*', async route => {
         if (route.request().method() === 'POST') {
             const pathname = new URL(route.request().url()).pathname;
+            if (pathname === '/cbt/ujian/periksa-status') {
+                const target = securityResponseMode === 'held' ? '/audit-status' : '/audit';
+                return route.fulfill({ status:303, headers:{ location:target } });
+            }
             if (pathname === '/cbt/ujian/aktivitas-keamanan') {
                 let payload = {};
                 try {
@@ -72,6 +77,7 @@ try {
             } }).catch(() => {});
         }
         if (new URL(route.request().url()).pathname === '/audit') return route.fulfill({ contentType:'text/html', body:html });
+        if (new URL(route.request().url()).pathname === '/audit-status') return route.fulfill({ contentType:'text/html', body:statusHtml });
         const pathname = decodeURIComponent(new URL(route.request().url()).pathname);
         const roots = pathname.startsWith('/storage/')
             ? [resolve('storage/framework/testing/disks/public'), resolve('public')]
@@ -271,6 +277,9 @@ try {
     await page.screenshot({ path:'storage/logs/cbt-phone-security-held.png', fullPage:true });
 
     securityResponseMode = 'normal';
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await page.waitForFunction(() => document.getElementById('securityHoldStatus').textContent.includes('Akses sudah dibuka'));
+    assert.equal(await page.locator('#formUjian').evaluate(form => form.inert), true, 'Soal baru dibuka setelah siswa menekan Periksa Status Ujian');
     await page.locator('#checkSecurityStatus').click();
     await page.locator('#securityHoldScreen').waitFor({ state:'hidden' });
     assert.equal(await page.locator('#formUjian').evaluate(form => form.inert), false, 'Form ujian harus aktif setelah dibuka pengawas');
@@ -283,6 +292,30 @@ try {
     await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide')));
     await page.waitForTimeout(100);
     assert.equal(securityPayloads.filter(payload => payload.peristiwa === 'keluar').length, exitsBeforeSubmit, 'Pengumpulan ujian tidak boleh dianggap sebagai keluar dari halaman');
+
+    await go(8);
+    const rememberedId = await activeCard().getAttribute('data-question-id');
+    assert.equal(await page.evaluate(() => {
+        const key = Object.keys(sessionStorage).find(key => key.startsWith('nusa:cbt:soal:'));
+        return sessionStorage.getItem(key);
+    }), rememberedId, 'Penanda posisi harus menyimpan ID soal, bukan nomor tampilannya');
+    await page.reload();
+    assert.equal(await activeCard().getAttribute('data-question-id'), rememberedId, 'Halaman yang dimuat ulang harus kembali ke soal yang ditinggalkan');
+
+    await page.setViewportSize({ width:320, height:568 });
+    await page.clock.install();
+    securityResponseMode = 'held';
+    await page.goto('http://localhost/audit-status');
+    await page.getByRole('button', { name:'Periksa Status Ujian' }).click();
+    assert.match(await page.locator('#recoveryBadge').textContent(), /Menunggu pengawas/);
+    assert.equal(await page.locator('#formUjian').count(), 0);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'Halaman status harus muat pada layar ponsel');
+    securityResponseMode = 'normal';
+    await page.clock.runFor(16_000);
+    await page.waitForFunction(() => document.getElementById('recoveryBadge')?.textContent === 'Dapat dilanjutkan');
+    assert.equal(await page.locator('#formUjian').count(), 0);
+    await page.getByRole('button', { name:'Periksa Status Ujian' }).click();
+    assert.equal(await activeCard().getAttribute('data-question-id'), rememberedId);
     assert.deepEqual(errors, []);
-    console.log('PASS: 84 viewport/question checks; six question types; image and caption; distractor; formula and table; single/multiple-choice behavior; all-answer autosave; finish readiness; timeout and retry; partial/complete statements and matching; web security warning, hold, release, heartbeat, and lifecycle reporting.');
+    console.log('PASS: 84 viewport/question checks; six question types; media; autosave; timeout and retry; security overlay and status screen require manual recovery; restore question ID after re-entry.');
 } finally { await browser.close(); }

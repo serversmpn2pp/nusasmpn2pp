@@ -5,7 +5,6 @@ namespace App\Http\Controllers\Api\V1;
 use App\Http\Controllers\Controller;
 use App\Models\KelompokTahfidz;
 use App\Models\KelulusanTahfidz;
-use App\Models\PertemuanTahfidz;
 use App\Models\PublikasiRaporTahfidz;
 use App\Models\SurahTahfidz;
 use App\Models\TahunPelajaran;
@@ -109,17 +108,14 @@ class TahfidzMobileController extends Controller
         $g = $this->kelompok($request, $kelompok);
         $a = $g->anggota()->with('siswa')->findOrFail($anggota);
         $data = $rekap->siswa($g, $a);
-        $history = $a->setoran()->whereHas('pertemuan', fn ($q) => $q->where('kelompok_tahfidz_id', $g->id))
-            ->with(['surah', 'pertemuan', 'penilai', 'anggota.siswa'])
-            ->orderByDesc(PertemuanTahfidz::select('tanggal')->whereColumn('pertemuan_tahfidz.id', 'setoran_tahfidz.pertemuan_tahfidz_id'))
-            ->latest('id')->paginate(20);
+        $history = $rekap->riwayat($g, $a)->with(['surah', 'pertemuan', 'penilai', 'anggota.siswa'])->paginate(20);
         $dokumen = $this->akses->dokumen($request->user(), $g, $a) ? $rapor->siswa($g, $a) : ['pesan' => 'Dokumen hanya tersedia untuk anggota aktif yang berwenang.'];
         $terbit = PublikasiRaporTahfidz::where('siswa_id', $a->siswa_id)->where('tahun_pelajaran_id', $g->tahun_pelajaran_id)->whereNotNull('dipublikasikan_pada')->exists();
         $lulus = $this->akses->lihatWisuda($request->user(), $g, $a) ? KelulusanTahfidz::with('wisuda')->where('siswa_id', $a->siswa_id)->first() : null;
 
         return $this->json(['kelompok' => $this->group($g), 'anggota' => ['id' => $a->id, 'nama' => $a->siswa->nama_lengkap],
             'sudah' => $data['sudah'], 'target' => $data['target'], 'baris' => $this->progress($data['baris']),
-            'riwayat' => $history->map(fn ($s) => $this->deposit($s)), 'paginasi' => $this->pages($history),
+            'riwayat' => $history->map(fn ($s) => $this->deposit($s, $g->id)), 'paginasi' => $this->pages($history),
             'rapor' => $dokumen['dokumen'] ?? null, 'pesan_rapor' => $dokumen['pesan'] ?? null,
             'sidik' => isset($dokumen['dokumen']) ? hash('sha256', json_encode($dokumen['dokumen'], JSON_THROW_ON_ERROR)) : null,
             'dipublikasikan' => $terbit, 'kelola' => $this->akses->kelola($request->user()),
@@ -234,10 +230,12 @@ class TahfidzMobileController extends Controller
         return ['id' => $p->id, 'tanggal' => $p->tanggal->toDateString(), 'selesai' => (bool) $p->selesai_pada, 'jumlah_setoran' => (int) $p->setoran_count];
     }
 
-    private function deposit($s): array
+    private function deposit($s, ?int $kelompokId = null): array
     {
         return ['id' => $s->id, 'nama' => $s->anggota->siswa->nama_lengkap, 'surah' => $s->surah->nama,
-            'nilai' => $s->labelNilai(), 'catatan' => $s->catatan, 'tanggal' => $s->pertemuan?->tanggal?->toDateString(), 'penilai' => $s->penilai?->nama];
+            'nilai' => $s->labelNilai(),
+            'catatan' => $kelompokId === null || (int) $s->pertemuan?->kelompok_tahfidz_id === $kelompokId ? $s->catatan : null,
+            'tanggal' => $s->pertemuan?->tanggal?->toDateString(), 'penilai' => $s->penilai?->nama];
     }
 
     private function progress($rows)

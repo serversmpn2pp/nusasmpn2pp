@@ -6,6 +6,8 @@ use App\Models\AnggotaKelas;
 use App\Models\AnggotaTahfidz;
 use App\Models\KelompokTahfidz;
 use App\Models\Pegawai;
+use App\Models\Pengguna;
+use App\Models\PerpindahanTahfidz;
 use App\Models\Siswa;
 use App\Models\TahunPelajaran;
 use Illuminate\Database\Eloquent\Builder;
@@ -70,6 +72,15 @@ class KelompokTahfidzService
         return $this->siswa($kelompok, $kelompok->anggotaAktif()->pluck('siswa_id'));
     }
 
+    public function calonPindah(KelompokTahfidz $kelompok): Collection
+    {
+        $ids = $this->penempatanAktif($kelompok)
+            ->whereIn('siswa_id', $kelompok->anggotaAktif()->select('siswa_id'))
+            ->pluck('siswa_id');
+
+        return $this->siswa($kelompok, $ids);
+    }
+
     public function pilihanAnggota(KelompokTahfidz $kelompok): array
     {
         $terpilih = $kelompok->anggotaAktif()->pluck('siswa_id');
@@ -114,6 +125,55 @@ class KelompokTahfidzService
         });
     }
 
+    public function pindahkan(Pengguna $petugas, array $data): void
+    {
+        DB::transaction(function () use ($petugas, $data) {
+            $tahunId = (int) $data['tahun'];
+            // Keep the same lock order as roster edits; grade writes also lock their group.
+            TahunPelajaran::lockForUpdate()->findOrFail($tahunId);
+            $kelompok = KelompokTahfidz::where('tahun_pelajaran_id', $tahunId)->where('aktif', true)
+                ->whereKey([(int) $data['kelompok_asal_id'], (int) $data['kelompok_tujuan_id']])
+                ->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+            $asal = $kelompok->get((int) $data['kelompok_asal_id']);
+            $tujuan = $kelompok->get((int) $data['kelompok_tujuan_id']);
+            if (! $asal || ! $tujuan || $asal->is($tujuan)) {
+                throw ValidationException::withMessages(['kelompok_tujuan_id' => 'Pilih dua kelompok aktif yang berbeda pada tahun pelajaran yang sama.']);
+            }
+            if ($asal->versi !== (int) $data['versi_asal'] || $tujuan->versi !== (int) $data['versi_tujuan']) {
+                throw ValidationException::withMessages(['versi' => 'Daftar kelompok sudah berubah. Periksa pilihan siswa sebelum menyimpan kembali.']);
+            }
+
+            $siswaId = (int) $data['siswa_id'];
+            $penukarId = $data['mode'] === 'tukar' ? (int) $data['siswa_penukar_id'] : null;
+            $perpindahan = [[$siswaId, $asal, $tujuan, 'siswa_id']];
+            if ($penukarId !== null) {
+                $perpindahan[] = [$penukarId, $tujuan, $asal, 'siswa_penukar_id'];
+            }
+
+            $keluar = [];
+            $masuk = [];
+            foreach ($perpindahan as [$siswa, $dari, $ke, $field]) {
+                $anggota = $dari->anggotaAktif()->where('siswa_id', $siswa)->first();
+                if (! $anggota || ! $this->penempatanAktif($dari)->where('siswa_id', $siswa)->exists()) {
+                    throw ValidationException::withMessages([$field => 'Pilih siswa yang masih menjadi anggota kelompok dan tercatat di kelas aktif.']);
+                }
+                $this->pastikanTidakRangkap($dari, [$siswa], $field);
+                $keluar[] = $anggota->id;
+                $masuk[] = ['kelompok_tahfidz_id' => $ke->id, 'siswa_id' => $siswa, 'aktif' => true];
+            }
+
+            // Historical deposits retain their original membership, meeting, and assessor.
+            AnggotaTahfidz::whereKey($keluar)->update(['aktif' => false]);
+            AnggotaTahfidz::upsert($masuk, ['kelompok_tahfidz_id', 'siswa_id'], ['aktif']);
+            KelompokTahfidz::whereKey([$asal->id, $tujuan->id])->increment('versi');
+            PerpindahanTahfidz::create([
+                'tahun_pelajaran_id' => $tahunId, 'kelompok_asal_id' => $asal->id, 'kelompok_tujuan_id' => $tujuan->id,
+                'siswa_id' => $siswaId, 'siswa_penukar_id' => $penukarId, 'oleh_pengguna_id' => $petugas->id,
+                'nama_petugas' => $petugas->nama, 'alasan' => $data['alasan'] ?? null,
+            ]);
+        }, 3);
+    }
+
     private function kunciVersi(KelompokTahfidz $kelompok, int $versi): KelompokTahfidz
     {
         $terbaru = KelompokTahfidz::lockForUpdate()->findOrFail($kelompok->id);
@@ -147,10 +207,10 @@ class KelompokTahfidzService
             ->where('kelompok.id', '!=', $kelompok->id)->where('kelompok.aktif', true)->where('anggota.aktif', true);
     }
 
-    private function pastikanTidakRangkap(KelompokTahfidz $kelompok, array $siswaIds): void
+    private function pastikanTidakRangkap(KelompokTahfidz $kelompok, array $siswaIds, string $field = 'siswa_ids'): void
     {
         if ($siswaIds && $this->kelompokLain($kelompok)->whereIn('anggota.siswa_id', $siswaIds)->exists()) {
-            throw ValidationException::withMessages(['siswa_ids' => 'Ada siswa yang sudah terdaftar di kelompok aktif lain. Periksa daftar anggotanya.']);
+            throw ValidationException::withMessages([$field => 'Ada siswa yang sudah terdaftar di kelompok aktif lain. Periksa daftar anggotanya.']);
         }
     }
 }

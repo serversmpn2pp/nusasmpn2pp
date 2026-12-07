@@ -40,6 +40,16 @@ try {
     for (const width of [360, 768, 1366]) {
         await page.setViewportSize({width, height: 1000});
         await page.goto('http://localhost/laporan-absensi');
+        const cetak = page.getByRole('link', {name: 'Cetak Rekap S/I/A', exact: true});
+        const cetakUrl = new URL(await cetak.getAttribute('href'));
+        assert.equal(cetakUrl.pathname, '/laporan-absensi/rekap-sia.pdf');
+        assert.equal(cetakUrl.searchParams.get('kelas_id'), await page.locator('#kelas_id').inputValue());
+        assert.equal(cetakUrl.searchParams.get('periode'), 'rentang');
+        assert.equal(cetakUrl.searchParams.get('tanggal_mulai'), '2026-09-28');
+        assert.equal(cetakUrl.searchParams.get('tanggal_selesai'), '2026-10-07');
+        assert.equal(await cetak.getAttribute('target'), '_blank');
+        const tombol = await cetak.boundingBox();
+        assert.ok(tombol && tombol.x >= 0 && tombol.x + tombol.width <= width + 1, 'Tombol cetak keluar viewport');
         await page.locator('[data-presensi-rincian]:visible').first().click();
         await page.waitForURL(/\/rincian/);
         assert.equal(new URL(page.url()).searchParams.get('periode'), 'rentang');
@@ -72,5 +82,5 @@ try {
     }
     assert.deepEqual(errors, []);
     assert.deepEqual(dialogs, []);
-    console.log(JSON.stringify({result: 'passed', viewports: [360, 768, 1366], checks: ['detail-link', 'period-preserved', 'status-and-late-filters', 'summary-unchanged', 'reset-and-back', 'no-overlap', 'images-loaded', 'no-script-errors']}));
+    console.log(JSON.stringify({result: 'passed', viewports: [360, 768, 1366], checks: ['pdf-link', 'detail-link', 'period-preserved', 'status-and-late-filters', 'summary-unchanged', 'reset-and-back', 'no-overlap', 'images-loaded', 'no-script-errors']}));
 } finally { await browser.close(); }

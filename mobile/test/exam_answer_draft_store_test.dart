@@ -121,6 +121,31 @@ void main() {
     await store.acknowledge(bound, pending, 'v2');
     expect(await store.load(bound), isEmpty);
   });
+  test(
+    'posisi soal dan jawaban tersimpan terpisah dalam percobaan yang sama',
+    () async {
+      final store = ExamAnswerDraftStore(_Storage(), () async => 'a');
+      final session = _session();
+      final bound = await store.open(session);
+      final draft = ExamAnswerDraft.fromQuestion(
+        session.questions.first.copyWith(answer: {'1': 'Jawaban'}),
+      );
+      await Future.wait([
+        store.put(bound, draft),
+        store.rememberQuestion(bound, 102),
+      ]);
+      expect((await store.load(bound)).single.id, draft.id);
+      await store.acknowledge(bound, draft, 'v1');
+      expect(await store.load(bound), isEmpty);
+      expect(await store.lastQuestion(bound), 102);
+      expect(
+        await store.lastQuestion(
+          await store.open(_session(start: '2026-10-24T09:00:00Z')),
+        ),
+        isNull,
+      );
+    },
+  );
   test('scope berubah menolak write dan ack dari respons lama', () async {
     var scope = 'a';
     final store = ExamAnswerDraftStore(_Storage(), () async => scope);

@@ -6,6 +6,7 @@ use App\Models\SetoranTahfidz;
 use App\Models\Siswa;
 use App\Models\SurahTahfidz;
 use App\Services\Tahfidz\AksesTahfidz;
+use App\Services\Tahfidz\CapaianTahfidzService;
 use App\Services\Tahfidz\SetoranTahfidzService;
 use Illuminate\Http\Request;
 
@@ -21,6 +22,7 @@ class SetoranKolektifTahfidzController extends Controller
     public function __construct(
         private readonly AksesTahfidz $akses,
         private readonly SetoranTahfidzService $layanan,
+        private readonly CapaianTahfidzService $capaian,
     ) {}
 
     public function index(Request $request, int $kelompok, int $pertemuan)
@@ -68,14 +70,14 @@ class SetoranKolektifTahfidzController extends Controller
                 ->whereIn('anggota_tahfidz_id', $anggota->pluck('id'))->whereIn('nomor_surah', $surahDipilih->pluck('nomor'))
                 ->get(['id', 'anggota_tahfidz_id', 'nomor_surah', 'nilai'])->groupBy('anggota_tahfidz_id')->map(fn ($nilai) => $nilai->keyBy('nomor_surah'));
         } elseif ($anggota?->isNotEmpty()) {
-            $peringkat = SetoranTahfidz::query()->join('pertemuan_tahfidz as pertemuan', 'pertemuan.id', '=', 'setoran_tahfidz.pertemuan_tahfidz_id')
-                ->where('pertemuan.kelompok_tahfidz_id', $kelompok->id)->whereDate('pertemuan.tanggal', '<=', $pertemuan->tanggal->toDateString())
-                ->whereIn('setoran_tahfidz.anggota_tahfidz_id', $anggota->pluck('id'))
+            $peringkat = $this->capaian->setoranTahun($kelompok->tahun_pelajaran_id, $anggota->pluck('siswa_id')->all())
+                ->whereDate('pertemuan.tanggal', '<=', $pertemuan->tanggal->toDateString())
                 ->whereIn('setoran_tahfidz.nomor_surah', $surahDipilih->pluck('nomor'))
-                ->select('setoran_tahfidz.anggota_tahfidz_id', 'nomor_surah', 'nilai', 'pertemuan.tanggal as tanggal_setoran')
-                ->selectRaw('ROW_NUMBER() OVER (PARTITION BY anggota_tahfidz_id, nomor_surah ORDER BY pertemuan.tanggal DESC, setoran_tahfidz.id DESC) AS urutan');
-            $terakhir = SetoranTahfidz::query()->fromSub($peringkat, 'peringkat_setoran')->where('urutan', 1)->get()
-                ->groupBy('anggota_tahfidz_id')->map(fn ($nilai) => $nilai->keyBy('nomor_surah'));
+                ->select('anggota.siswa_id', 'nomor_surah', 'nilai', 'pertemuan.tanggal as tanggal_setoran')
+                ->selectRaw('ROW_NUMBER() OVER (PARTITION BY anggota.siswa_id, nomor_surah ORDER BY pertemuan.tanggal DESC, setoran_tahfidz.id DESC) AS urutan');
+            $perSiswa = SetoranTahfidz::query()->fromSub($peringkat, 'peringkat_setoran')->where('urutan', 1)->get()
+                ->groupBy('siswa_id')->map(fn ($nilai) => $nilai->keyBy('nomor_surah'));
+            $terakhir = $anggota->getCollection()->mapWithKeys(fn ($item) => [$item->id => $perSiswa->get($item->siswa_id, collect())]);
         }
 
         $jumlahSetoran = $pertemuan->setoran()->count();

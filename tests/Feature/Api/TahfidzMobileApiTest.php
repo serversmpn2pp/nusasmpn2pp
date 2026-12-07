@@ -109,6 +109,31 @@ class TahfidzMobileApiTest extends TestCase
         $this->getJson(route('api.v1.notifikasi.tujuan', $s))->assertForbidden();
     }
 
+    public function test_riwayat_api_tetap_terbaca_setelah_siswa_pindah_tanpa_membagikan_catatan_internal(): void
+    {
+        $d = $this->data();
+        $pertemuan = $this->meeting($d);
+        $this->postJson($pertemuan.'/setoran', $this->deposit($d, 112))->assertOk();
+        $this->postJson($pertemuan.'/selesaikan')->assertOk();
+        $jumlahNotifikasi = NotifikasiPengguna::count();
+
+        app(KelompokTahfidzService::class)->pindahkan($d['koordinator'], [
+            'tahun' => $d['tahun']->id, 'mode' => 'pindah', 'siswa_id' => $d['siswa']->id,
+            'kelompok_asal_id' => $d['group']->id, 'kelompok_tujuan_id' => $d['lain']->id,
+            'versi_asal' => $d['group']->fresh()->versi, 'versi_tujuan' => $d['lain']->fresh()->versi,
+        ]);
+        $anggota = $d['lain']->anggotaAktif()->sole();
+        $this->login($d['guruLain'])->getJson(route('api.v1.tahfidz.show', $d['lain']))
+            ->assertOk()->assertJsonPath('data.anggota.0.sudah', 1);
+        $this->getJson(route('api.v1.tahfidz.siswa', [$d['lain'], $anggota]))
+            ->assertOk()->assertJsonCount(1, 'data.riwayat')->assertJsonPath('data.riwayat.0.nilai', '88,5')
+            ->assertJsonPath('data.riwayat.0.penilai', $d['guru']->nama)->assertJsonPath('data.riwayat.0.catatan', null);
+        $this->getJson(route('api.v1.tahfidz.siswa', [$d['group'], $d['anggota']]))->assertNotFound();
+        $this->login($d['parent'])->getJson('/api/v1/tahfidz-anak')
+            ->assertOk()->assertJsonPath('data.sudah', 1)->assertJsonPath('data.riwayat.0.nilai', '88,5');
+        $this->assertDatabaseCount('notifikasi_pengguna', $jumlahNotifikasi);
+    }
+
     public function test_setoran_kolektif_native_menerima_semua_pilihan_nol_dan_desimal_tanpa_menimpa_riwayat(): void
     {
         $d = $this->data();

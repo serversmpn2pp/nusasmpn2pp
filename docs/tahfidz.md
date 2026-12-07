@@ -13,6 +13,14 @@ Peserta tidak diisi otomatis berdasarkan tingkat. Kelompok boleh berisi siswa li
 
 Daftar surah menggunakan nomor 78-114 sesuai [Juz 30](https://quran.com/id/juz/30), disimpan sebagai referensi lokal agar dapat dipakai tanpa layanan luar.
 
+## Perpindahan Siswa
+
+- Administrator membuka **Sistem > Akun Pegawai**, mencari akun Wakil Pimpinan Humas yang ditunjuk, lalu mencentang **Petugas Perpindahan Tahfidz** dan memilih **Simpan role**. Pertahankan role Humas dan role lain yang masih diperlukan. Role baru hanya memberi izin perpindahan, tidak memberi izin mencatat nilai, melihat rapor, atau mengubah pengaturan kelompok.
+- Administrator dan Koordinator Tahfidz dapat melakukan perpindahan secara bawaan. Izin **Pindahkan atau tukar anggota Tahfidz** dapat diatur di **Sistem > Role & Hak Akses**. Tidak ada akun Humas yang ditunjuk otomatis.
+- Di **Akademik > Penilaian > Perpindahan Tahfidz**, pilih **Pindah siswa** atau **Tukar siswa**, lalu pilih kelompok asal dan tujuan pada tahun pelajaran yang sama. Tekan **Pilih anggota** dan pilih satu siswa dari kelompok asal, serta seorang siswa dari kelompok tujuan bila bertukar. Pindah atau tukar berlaku saat konfirmasi disimpan. Riwayat menyimpan kedua kelompok, siswa, petugas, waktu, dan alasan bila diisi.
+- Pembimbing baru dapat melihat capaian dan nilai lama siswa yang sekarang dibimbingnya, tanpa mengubah catatan internal atau setoran kelompok sebelumnya. Pembimbing lama tetap dapat membuka setoran pertemuan lamanya, tetapi tidak dapat membuat setoran baru untuk anggota yang telah pindah. Rapor yang telah dibagikan dan sertifikat yang sudah terbit tidak berubah otomatis.
+- Perpindahan dan pertukaran dilakukan di web. Setelah menarik perubahan ini, jalankan migrasi untuk membuat tabel riwayat dan izin baru. Tidak perlu AAB baru.
+
 ## Pertemuan dan setoran
 
 1. Dari detail kelompok, pilih tanggal dan tekan **Buka pertemuan**. Kelompok hanya punya satu pertemuan per tanggal. Memilih tanggal yang sama membuka pertemuan yang sudah ada. Tanggal harus berada dalam tahun pelajaran kelompok dan tidak boleh di masa depan.
@@ -37,7 +45,7 @@ Input kolektif hanya tersedia pada web untuk pembimbing kelompok yang masih akti
 2. Tekan **Rekap** pada nama siswa untuk melihat daftar Juz 30. Gunakan **Sudah disetor** atau **Belum disetor** untuk memisahkan daftar. Untuk setiap surah yang sudah disetor, rekap menampilkan jumlah setoran, tanggal, dan nilai terbaru.
 3. Surah yang disetor ulang dihitung satu kali dalam progres, tetapi semua percobaan tetap masuk ke **Riwayat setoran**. Nilai 0 adalah nilai yang tercatat, bukan status belum setor. Nilai terbaru mengikuti tanggal pertemuan; jika tanggalnya sama, setoran terakhir yang dicatat ditampilkan.
 
-Rekap memakai akses kelompok yang sama seperti pertemuan. Anggota yang sudah keluar tidak masuk ringkasan kelompok, tetapi rekap lamanya tetap bisa dibuka dari riwayat setoran kelompok asal. Tahap rekap tidak memerlukan migrasi tambahan bila Tahap 2 sudah terpasang.
+Rekap memakai akses kelompok yang sama seperti pertemuan. Capaian anggota aktif mencakup setoran mereka dari kelompok lain pada tahun pelajaran yang sama. Anggota yang sudah keluar tidak masuk ringkasan kelompok; rekap dari halaman kelompok asal hanya menampilkan setoran kelompok asal.
 
 ## Rapor Tahfidz
 

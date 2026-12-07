@@ -28,6 +28,10 @@ try {
         }
         const fixture = url.pathname.match(/^\/_tahfidz-qa\/([a-z]+)$/)?.[1];
         if (fixture) return route.fulfill({contentType: 'text/html', body: await readFile(resolve(fixtures, `${fixture}.html`))});
+        if (url.pathname === '/tahfidz/perpindahan') {
+            const file = url.searchParams.get('mode') === 'tukar' ? 'pertukaran' : 'perpindahan';
+            return route.fulfill({contentType: 'text/html', body: await readFile(resolve(fixtures, `${file}.html`))});
+        }
         if (/^\/tahfidz\/\d+\/anggota\/\d+\/rekap$/.test(url.pathname)) {
             const status = url.searchParams.get('status');
             const file = status === 'sudah' ? 'rekapsudah' : status === 'belum' ? 'rekapbelum' : 'rekapsiswa';
@@ -46,14 +50,15 @@ try {
 
     for (const [width, height] of [[320, 740], [360, 800], [768, 1024], [1024, 768], [1440, 900]]) {
         await page.setViewportSize({width, height});
-        for (const fixture of ['index', 'empty', 'form', 'detail', 'anggota', 'surah', 'pembimbing', 'jadwal', 'pertemuan', 'riwayat', 'rekapkelompok', 'rekapsiswa', 'targetrapor', 'raporkelompok', 'raporkelompokblokir', 'wisuda', 'anak', 'anakdokumen']) {
+        for (const fixture of ['index', 'empty', 'form', 'detail', 'anggota', 'perpindahan', 'pertukaran', 'surah', 'pembimbing', 'jadwal', 'pertemuan', 'riwayat', 'rekapkelompok', 'rekapsiswa', 'targetrapor', 'raporkelompok', 'raporkelompokblokir', 'wisuda', 'anak', 'anakdokumen']) {
             await page.goto(`http://localhost/_tahfidz-qa/${fixture}`);
             const content = page.locator('.tf-page');
             await content.waitFor();
             const modeOrtu = fixture.startsWith('anak');
             const modeRapor = ['targetrapor', 'raporkelompok', 'raporkelompokblokir'].includes(fixture);
+            const modePindah = ['perpindahan', 'pertukaran'].includes(fixture);
             const menu = modeOrtu ? page.locator('[data-sidebar-item][href$="/tahfidz-anak"]')
-                : page.locator(`[data-sidebar-item][data-sidebar-search-text="akademik penilaian ${modeRapor ? 'rapor tahfidz' : 'tahfidz'}"]`);
+                : page.locator(`[data-sidebar-item][data-sidebar-search-text="akademik penilaian ${modeRapor ? 'rapor tahfidz' : modePindah ? 'perpindahan tahfidz' : 'tahfidz'}"]`);
             assert.equal(await menu.count(), 1);
             assert.ok(await menu.evaluate((el, isParent) => el.closest('[data-sidebar-section-id]')?.dataset.sidebarSectionId === (isParent ? 'informasi-anak' : 'akademik')
                 && (isParent || el.closest('[data-sidebar-subgroup]')?.dataset.sidebarSubgroupTitle === 'penilaian')
@@ -62,6 +67,37 @@ try {
             assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `Page overflow: ${width} ${fixture}`);
             if (fixture === 'surah') assert.equal(await content.locator('.tf-surah-grid li').count(), 37);
             if (fixture === 'pembimbing') assert.equal(await content.getByText('Atur anggota', {exact: true}).count(), 0);
+            if (modePindah) {
+                const tukar = fixture === 'pertukaran';
+                const pilihAnggota = content.getByRole('button', {name: 'Pilih anggota', exact: true});
+                assert.ok(await pilihAnggota.isVisible());
+                if (width === 360) {
+                    await pilihAnggota.click();
+                    const url = new URL(page.url());
+                    assert.equal(url.pathname, '/tahfidz/perpindahan');
+                    assert.equal(url.searchParams.get('mode'), tukar ? 'tukar' : 'pindah');
+                    assert.ok(url.searchParams.get('kelompok_asal_id') && url.searchParams.get('kelompok_tujuan_id'));
+                }
+                const form = content.locator('form[method="POST"][action$="/tahfidz/perpindahan"]');
+                const asal = form.getByLabel('Siswa dari kelompok asal', {exact: true});
+                const penukar = form.getByLabel('Siswa penukar dari kelompok tujuan', {exact: true});
+                assert.equal(await content.getByRole('link', {name: tukar ? 'Tukar siswa' : 'Pindah siswa', exact: true}).getAttribute('aria-current'), 'page');
+                assert.equal(await form.evaluate(el => el.checkValidity()), false);
+                await asal.selectOption({index: 1});
+                assert.equal(await penukar.count(), tukar ? 1 : 0);
+                if (tukar) {
+                    assert.equal(await form.evaluate(el => el.checkValidity()), false);
+                    await penukar.selectOption({index: 1});
+                    assert.notEqual(await asal.inputValue(), await penukar.inputValue());
+                    assert.equal(await content.locator('.tf-transfer-log').count(), 1);
+                }
+                assert.ok(await form.evaluate(el => el.checkValidity()));
+                assert.equal(await form.getByRole('button', {name: tukar ? 'Tukar kedua siswa' : 'Pindahkan siswa'}).count(), 1);
+                await form.getByLabel('Alasan (opsional)').fill('Penyesuaian pembimbing');
+                if ([360, 1440].includes(width)) {
+                    await page.screenshot({path: resolve(output, `${fixture}-${width}.png`), fullPage: true, animations: 'disabled'});
+                }
+            }
             if (fixture === 'jadwal') {
                 assert.equal(await content.getByLabel('Tanggal pertemuan').inputValue(), '2026-11-04');
                 assert.equal(await content.getByRole('link', {name: 'Lihat pertemuan'}).count(), 2);

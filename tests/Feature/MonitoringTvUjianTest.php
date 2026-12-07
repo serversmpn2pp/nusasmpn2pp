@@ -47,6 +47,7 @@ class MonitoringTvUjianTest extends TestCase
     {
         $this->get(route('monitoring-ujian-tv.index'))->assertUnauthorized();
         $this->actingAs($this->admin())->getJson(route('monitoring-ujian-tv.data'))->assertUnauthorized();
+        $this->getJson(route('monitoring-ujian-tv.peringkat'))->assertUnauthorized();
         $token = Str::random(80);
         PerangkatMonitoring::create(['nama' => 'TV lama', 'token_hash' => hash('sha256', $token)]);
         $this->withCredentials()->withCookie(AksesMonitorTv::COOKIE, $token)->getJson(route('monitoring-ujian-tv.data'))->assertForbidden();
@@ -346,6 +347,11 @@ class MonitoringTvUjianTest extends TestCase
             File::put($folder.'/statistik.json', $res->getContent());
             $html = $this->actingAs($this->admin())->get($paket)->assertOk();
             File::put($folder.'/hasil-statistik.html', $html->getContent());
+            $peringkat = ['ujian_nilai' => $res->json('ujian.id'), 'jadwal_id' => $ix['jadwal']->id];
+            File::put($folder.'/peringkat-tingkat.json', $this->getJson(route('monitoring-ujian-tv.peringkat', $peringkat))->assertOk()->getContent());
+            $peringkat['jadwal_id'] = $d['jadwal']->id;
+            $peringkat['kelas_id'] = $kelasB->id;
+            File::put($folder.'/peringkat-kelas.json', $this->getJson(route('monitoring-ujian-tv.peringkat', $peringkat))->assertOk()->getContent());
         }
 
         JawabanPesertaUjianCbt::where('peserta_ujian_cbt_id', $d['peserta'][7]->id)->whereNull('skor')->update(['skor' => .7]);
@@ -407,6 +413,95 @@ class MonitoringTvUjianTest extends TestCase
         $this->assertSame(['Siswa Uji Monitoring 1', 'Siswa Uji Monitoring 2'], array_column($res->viewData('statistikNilai')['peserta'], 'nama'));
         $this->assertSame([100.0, 100.0], array_column($res->viewData('statistikNilai')['peserta'], 'nilai'));
         $this->get($url.'?kelas_id='.$kelasLain->id)->assertForbidden();
+    }
+
+    public function test_peringkat_tv_baca_saja_mengambil_lima_teratas_dan_tiga_terbawah_dengan_urutan_asli(): void
+    {
+        config(['cache.default' => 'database', 'cache.stores.database' => ['driver' => 'database', 'table' => 'cache']]);
+        $d = $this->fondasi(16);
+        $kelasB = $this->pindahKelasStatistik($d, 'VIII.B', range(9, 15));
+        $d['soal'][2]->soalCbt->update(['jenis_soal' => 'uraian']);
+        foreach ([0, 60, 66, 95, 100, 94, 99, 95, 75, 80, 81, 94, 100, 100, 100] as $i => $nilai) {
+            $this->beriNilaiStatistik($d, $i, $nilai, $i === 12);
+        }
+        $d['peserta'][13]->update(['status_susulan' => 'menunggu_jadwal']);
+        $d['peserta'][14]->update(['status' => 'nonaktif']);
+        $this->perangkat($d);
+        $arg = ['ujian_nilai' => $this->kodeSlot($d['jadwal']), 'jadwal_id' => $d['jadwal']->id];
+        $url = route('monitoring-ujian-tv.peringkat', $arg);
+        $this->getJson($url)->assertUnauthorized()->assertDontSee('Siswa Uji Monitoring');
+        $this->actingAs($this->admin())->getJson($url)->assertUnprocessable()->assertDontSee('Siswa Uji Monitoring');
+        $this->travelTo(now()->setTime(9, 0));
+
+        $agregat = route('monitoring-ujian-tv.data', ['mode' => 'statistik']);
+        $this->getJson($agregat)->assertOk()->assertJsonPath('tingkat.0.ringkasan.nilai_siap', 12)
+            ->assertDontSee('Siswa Uji Monitoring')->assertJsonMissingPath('tingkat.0.teratas');
+        $cacheKey = Cache::store('database')->getStore()->getPrefix().'monitoring-tv:v3:ujian:nilai:%';
+        $snapshotCache = DB::table('cache')->whereLike('key', $cacheKey)->get()->toJson();
+        $pesertaSebelum = DB::table('peserta_ujian_cbt')->orderBy('id')->get()->toJson();
+        $jawabanSebelum = DB::table('jawaban_peserta_ujian_cbt')->orderBy('id')->get()->toJson();
+        $res = $this->getJson($url)->assertOk()
+            ->assertHeaderContains('Cache-Control', 'private')->assertHeaderContains('Cache-Control', 'no-store')
+            ->assertJsonPath('nilai_siap', 12)->assertJsonPath('dilewati', 4)
+            ->assertJsonPath('menunggu_koreksi', 1)->assertJsonPath('menunggu_susulan', 1)
+            ->assertJsonCount(5, 'teratas')->assertJsonCount(3, 'terbawah')
+            ->assertJsonPath('teratas.0.nama', 'Siswa Uji Monitoring 5')
+            ->assertJsonPath('teratas.2.seri', true)->assertJsonPath('teratas.3.seri', true)
+            ->assertJsonPath('teratas.4.seri', true)->assertJsonPath('terbawah.2.nilai', 0)
+            ->assertDontSee('JAWABAN-NILAI-RAHASIA')->assertDontSee('TOKEN-RAHASIA');
+        $this->assertSame([1, 2, 3, 4, 5], array_column($res->json('teratas'), 'urutan'));
+        $this->assertSame([10, 11, 12], array_column($res->json('terbawah'), 'urutan'));
+        $this->assertSame(['urutan', 'nama', 'kelas', 'nilai', 'seri'], array_keys($res->json('teratas.0')));
+        $this->assertSame($pesertaSebelum, DB::table('peserta_ujian_cbt')->orderBy('id')->get()->toJson());
+        $this->assertSame($jawabanSebelum, DB::table('jawaban_peserta_ujian_cbt')->orderBy('id')->get()->toJson());
+
+        $urlKelas = route('monitoring-ujian-tv.peringkat', $arg + ['kelas_id' => $kelasB->id]);
+        $this->getJson($urlKelas)->assertOk()->assertJsonPath('kelas', 'VIII.B')
+            ->assertJsonCount(3, 'teratas')->assertJsonCount(0, 'terbawah')->assertJsonPath('dilewati', 0);
+        $d['peserta'][9]->update(['status' => 'nonaktif']);
+        $this->getJson($urlKelas)->assertOk()->assertJsonPath('nilai_siap', 2)
+            ->assertJsonCount(0, 'teratas')->assertJsonCount(0, 'terbawah')->assertDontSee('Siswa Uji Monitoring');
+        $this->assertSame($snapshotCache, DB::table('cache')->whereLike('key', $cacheKey)->get()->toJson());
+        $this->getJson($agregat)->assertOk()->assertDontSee('Siswa Uji Monitoring');
+    }
+
+    public function test_peringkat_tv_memeriksa_paket_kegiatan_dan_izin_kelas_sebelum_mengembalikan_nama(): void
+    {
+        $d = $this->fondasi(6);
+        $lain = $this->fondasi(3);
+        $kelasGuru = $d['peserta'][0]->kelasUjianCbt->kelas;
+        $kelasLain = $this->pindahKelasStatistik($d, 'VIII.B', [3, 4, 5]);
+        $d['jadwal']->kelas()->sync([$kelasGuru->id, $kelasLain->id]);
+        foreach ([70, 80, 90, 100, 95, 96] as $i => $nilai) {
+            $this->beriNilaiStatistik($d, $i, $nilai);
+        }
+        $pegawai = Pegawai::create(['nama_lengkap' => 'Guru Peringkat Uji', 'aktif' => true]);
+        $guru = Pengguna::create(['pegawai_id' => $pegawai->id, 'nama' => $pegawai->nama_lengkap, 'username' => 'guru.peringkat',
+            'kata_sandi' => 'uji-peringkat-tv', 'wajib_ganti_kata_sandi' => false, 'peran' => 'pegawai', 'aktif' => true]);
+        $guru->daftarPeran()->attach(Peran::whereIn('kode', ['guru_mapel', 'panitia_ujian'])->pluck('id')->all());
+        GuruMataPelajaran::create(['pegawai_id' => $pegawai->id, 'kelas_id' => $kelasGuru->id, 'tahun_pelajaran_id' => $kelasGuru->tahun_pelajaran_id,
+            'mata_pelajaran_id' => $d['ujian']->mata_pelajaran_id, 'jenis_penugasan' => 'pengampu', 'aktif' => true]);
+        $lain['kegiatan']->panitiaUjianCbt()->create(['pegawai_id' => $pegawai->id, 'jabatan' => 'anggota', 'aktif' => true]);
+        $this->perangkat($d);
+        $this->travelTo(now()->setTime(9, 0));
+        $arg = ['ujian_nilai' => $this->kodeSlot($d['jadwal']), 'jadwal_id' => $d['jadwal']->id];
+        $url = route('monitoring-ujian-tv.peringkat', $arg);
+        $this->actingAs($guru)->getJson($url)->assertForbidden()->assertDontSee('Siswa Uji Monitoring');
+        $this->getJson(route('monitoring-ujian-tv.peringkat', $arg + ['kelas_id' => $kelasLain->id]))->assertForbidden();
+        $this->getJson(route('monitoring-ujian-tv.peringkat', $arg + ['kelas_id' => $kelasGuru->id]))
+            ->assertOk()->assertJsonCount(3, 'teratas')->assertJsonPath('teratas.0.nama', 'Siswa Uji Monitoring 3')
+            ->assertDontSee('Siswa Uji Monitoring 4');
+        $d['kegiatan']->panitiaUjianCbt()->create(['pegawai_id' => $pegawai->id, 'jabatan' => 'anggota', 'aktif' => true]);
+        $this->getJson($url)->assertOk()->assertJsonPath('nilai_siap', 6);
+        $d['kegiatan']->panitiaUjianCbt()->update(['aktif' => false]);
+        $this->getJson($url)->assertForbidden();
+
+        $this->actingAs($this->admin())->getJson(route('monitoring-ujian-tv.peringkat', [
+            'ujian_nilai' => $this->kodeSlot($lain['jadwal']), 'jadwal_id' => $lain['jadwal']->id,
+        ]))->assertNotFound();
+        $this->getJson(route('monitoring-ujian-tv.peringkat', [...$arg, 'ujian_nilai' => str_repeat('a', 64)]))->assertUnprocessable();
+        PerangkatMonitoring::query()->update(['dicabut_pada' => now()]);
+        $this->getJson($url)->assertUnauthorized()->assertDontSee('Siswa Uji Monitoring');
     }
 
     public function test_query_tetap_dan_tampilan_baca_saja_dengan_fixture_tv_sintetis(): void
@@ -487,6 +582,11 @@ class MonitoringTvUjianTest extends TestCase
         $token = Str::random(80);
         PerangkatMonitoring::create(['nama' => 'TV ujian uji', 'token_hash' => hash('sha256', $token), 'cakupan' => 'ujian', 'kegiatan_ujian_cbt_id' => $d['kegiatan']->id]);
         $this->withCredentials()->withCookie(AksesMonitorTv::COOKIE, $token);
+    }
+
+    private function kodeSlot(JadwalUjianCbt $jadwal): string
+    {
+        return hash('sha256', implode('|', [$jadwal->tanggal->toDateString(), $jadwal->mata_pelajaran_id, $jadwal->waktu_mulai]));
     }
 
     private function beriNilaiStatistik(array $d, int $index, int $nilai, bool $menungguManual = false): void

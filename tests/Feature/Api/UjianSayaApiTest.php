@@ -188,6 +188,14 @@ class UjianSayaApiTest extends TestCase
 
         Carbon::setTestNow('2026-09-05 08:05:00');
         $this->withToken($token)
+            ->getJson(route('api.v1.ujian-saya.show', $data['peserta']))
+            ->assertOk()
+            ->assertJsonPath('data.mode', 'konfirmasi')
+            ->assertJsonPath('data.memerlukan_token', false)
+            ->assertJsonPath('data.sisa_detik', 1500)
+            ->assertJsonMissingPath('data.soal');
+
+        $this->withToken($token)
             ->getJson(route('api.v1.ujian-saya.kerjakan', [
                 'pesertaUjianCbt' => $data['peserta'],
                 'perangkat' => 'NUSA Android A',

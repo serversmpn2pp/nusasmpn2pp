@@ -1923,7 +1923,12 @@ class UjianTerpusatPelaksanaanNilaiTest extends TestCase
                 ->assertOk()
                 ->assertSeeText('Waktu tambahan aktif');
             $this->post(route('ujian-saya.masuk', $peserta), [])
-                ->assertRedirect(route('cbt.ujian.show'));
+                ->assertRedirect(route('cbt.ujian.status'));
+            $this->get(route('cbt.ujian.status'))
+                ->assertOk()
+                ->assertSee('data-seconds="900"', false);
+            $this->post(route('cbt.ujian.periksa-status'))
+                ->assertRedirect(route('cbt.ujian.kerjakan'));
             $this->get(route('cbt.ujian.kerjakan'))
                 ->assertOk()
                 ->assertSeeText('Sisa waktu');

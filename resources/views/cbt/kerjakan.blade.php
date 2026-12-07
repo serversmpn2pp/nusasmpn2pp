@@ -1071,8 +1071,8 @@
                             <span>Sisa waktu ujian</span>
                         </div>
                     </div>
-                    <p id="securityHoldStatus" class="security-hold-status" role="status" aria-live="polite">Menunggu pengawas membuka Mode Aman. Status diperiksa otomatis.</p>
-                    <button id="checkSecurityStatus" type="button" class="button button-primary">Periksa status</button>
+                    <p id="securityHoldStatus" class="security-hold-status" role="status" aria-live="polite">Menunggu pengawas membuka Mode Aman.</p>
+                    <button id="checkSecurityStatus" type="button" class="button button-primary">Periksa Status Ujian</button>
                 </div>
             </div>
         </section>
@@ -1123,6 +1123,7 @@
             const securityEndpoint = formUjian.dataset.securityEndpoint;
             const securityDetectionEnabled = formUjian.dataset.securityDetection === '1';
             const contentProtectionEnabled = formUjian.dataset.contentProtection === '1';
+            const questionPositionKey = @json('nusa:cbt:soal:'.$peserta->id.':'.$peserta->waktu_mulai?->timestamp);
             const securityHeartbeatIntervalMs = 15000;
             const securityFocusGuardIntervalMs = 1000;
             const saveTimers = new Map();
@@ -1303,7 +1304,7 @@
                 document.body.classList.add('security-is-held');
                 securityHoldScreen.hidden = false;
                 securityHoldCount.textContent = `${Number(security.jumlah_kejadian || 0)} / ${Number(security.batas_kejadian || 0)}`;
-                securityHoldStatus.textContent = data?.pesan || 'Menunggu pengawas membuka Mode Aman. Status diperiksa otomatis.';
+                securityHoldStatus.textContent = data?.pesan || 'Menunggu pengawas membuka Mode Aman.';
                 if (finishDialog.open) finishDialog.close();
                 if (securityWarningDialog.open) securityWarningDialog.close();
                 if (!wasHeld) checkSecurityStatus.focus({ preventScroll: true });
@@ -1316,7 +1317,11 @@
                 formUjian.toggleAttribute('inert', false);
                 document.body.classList.remove('security-is-held');
                 securityHoldScreen.hidden = true;
-                setSaveStatus('saved', 'Pengawas membuka ujian. Silakan lanjutkan.');
+                const pending = questionCards.filter(card => card.dataset.dirty === '1');
+                setSaveStatus(pending.length ? 'unsaved' : 'saved', pending.length ? `${pending.length} soal belum tersimpan` : 'Pengawas membuka ujian. Silakan lanjutkan.');
+                questionCards.forEach((card, index) => {
+                    if (card.dataset.dirty === '1') scheduleSave(index, 0);
+                });
                 questionCards[currentQuestion]?.focus({ preventScroll: true });
             }
 
@@ -1343,7 +1348,10 @@
                     return;
                 }
 
-                releaseExamHold();
+                if (isExamHeld) {
+                    securityHoldStatus.textContent = 'Akses sudah dibuka. Tekan Periksa Status Ujian untuk melanjutkan.';
+                    return;
+                }
                 if (data.kejadian_dihitung) showSecurityWarning(data);
             }
 
@@ -1504,6 +1512,9 @@
                 if (!questionCards.length) return;
 
                 currentQuestion = Math.max(0, Math.min(index, questionCards.length - 1));
+                try {
+                    sessionStorage.setItem(questionPositionKey, questionCards[currentQuestion].dataset.questionId);
+                } catch (_) { /* Storage may be disabled in this browser. */ }
                 questionCards.forEach((card, cardIndex) => {
                     card.hidden = cardIndex !== currentQuestion;
                 });
@@ -1517,6 +1528,15 @@
                     questionCards[currentQuestion].focus({ preventScroll: true });
                     window.scrollTo({ top: 0, behavior: 'smooth' });
                 }
+            }
+
+            function restoredQuestionIndex() {
+                let questionId;
+                try {
+                    questionId = sessionStorage.getItem(questionPositionKey);
+                } catch (_) { /* Fall back to the first incomplete question. */ }
+                const last = questionCards.findIndex(card => card.dataset.questionId === questionId);
+                return last >= 0 ? last : Math.max(0, questionCards.findIndex(card => card.dataset.answered !== '1'));
             }
 
             function scheduleSave(index, delay = 700) {
@@ -1845,7 +1865,11 @@
                 checkSecurityStatus.disabled = true;
                 securityHoldStatus.textContent = 'Memeriksa status kepada server...';
                 const result = await sendSecurityHeartbeat('periksa_status');
-                if (!result && isExamHeld) {
+                if (result?.mode === 'pengerjaan' && result.keamanan?.ditahan !== true) {
+                    releaseExamHold();
+                } else if (result?.mode === 'selesai') {
+                    window.location.assign(finishedUrl);
+                } else if (!result && isExamHeld) {
                     securityHoldStatus.textContent = 'Status belum dapat diperiksa. Pastikan perangkat terhubung ke jaringan.';
                 }
                 checkSecurityStatus.disabled = false;
@@ -1879,7 +1903,7 @@
             });
 
             questionCards.forEach((card, index) => refreshCardState(index));
-            showQuestion(0, false);
+            showQuestion(restoredQuestionIndex(), false);
             setSaveStatus('saved', 'Jawaban disimpan otomatis');
             if (securityDetectionEnabled && window.screen?.isExtended) {
                 showContentProtectionNotice('Lebih dari satu layar terdeteksi. Perpindahan fokus ke layar lain akan dicatat oleh Mode Aman.');

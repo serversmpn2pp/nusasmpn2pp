@@ -43,6 +43,11 @@
         <div class="actions">
             <a href="{{ route('rekap-absensi-harian.index') }}" class="button button-muted">Rekap harian</a>
             @izin('laporan.export')
+                @if ($kelasDipilih)
+                    <a href="{{ route('laporan-absensi.cetak-rekap-sia', $parameterExport) }}" target="_blank" rel="noopener" class="button button-muted">
+                        <i data-lucide="printer" aria-hidden="true"></i> Cetak Rekap S/I/A
+                    </a>
+                @endif
                 <a href="{{ route('laporan-absensi.export', $parameterExport) }}" class="button button-primary">Export Excel</a>
             @endizin
             @izin('absensi.scan')

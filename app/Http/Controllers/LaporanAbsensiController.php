@@ -5,8 +5,11 @@ namespace App\Http\Controllers;
 use App\Models\AnggotaKelas;
 use App\Services\Absensi\LaporanPresensiSiswaService;
 use App\Support\PenulisExcelLaporanAbsensi;
+use App\Support\PenulisPdfRekapPresensiSiswa;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Validation\Rule;
+use Symfony\Component\HttpFoundation\HeaderUtils;
 
 class LaporanAbsensiController extends Controller
 {
@@ -42,5 +45,18 @@ class LaporanAbsensiController extends Controller
                 'Content-Type' => PenulisExcelLaporanAbsensi::MIME,
             ])
             ->deleteFileAfterSend(true);
+    }
+
+    public function cetakRekapSia(Request $request, PenulisPdfRekapPresensiSiswa $penulis): Response
+    {
+        $laporan = $this->laporan->bangun($request, wajibKelas: true);
+        $kelas = str($laporan['kelasDipilih']->nama)->slug('-');
+        $namaBerkas = sprintf('rekap-presensi-sia-%s-%s-sd-%s.pdf', $kelas, $laporan['tanggalMulai'], $laporan['tanggalSelesai']);
+
+        return response($penulis->buat($laporan), 200, [
+            'Content-Type' => 'application/pdf',
+            'Content-Disposition' => HeaderUtils::makeDisposition('inline', $namaBerkas),
+            'Cache-Control' => 'private, no-store',
+        ]);
     }
 }

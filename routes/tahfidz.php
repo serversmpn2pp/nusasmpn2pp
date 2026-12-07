@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\PerpindahanTahfidzController;
 use App\Http\Controllers\PertemuanTahfidzController;
 use App\Http\Controllers\RaporTahfidzController;
 use App\Http\Controllers\RekapTahfidzController;
@@ -42,6 +43,9 @@ Route::prefix('tahfidz/{kelompok}/pertemuan/{pertemuan}/kolektif')->name('tahfid
     });
 
 Route::prefix('tahfidz')->name('tahfidz.')->middleware('akun_pegawai')->group(function () {
+    Route::get('/perpindahan', [PerpindahanTahfidzController::class, 'index'])->name('perpindahan.index');
+    Route::post('/perpindahan', [PerpindahanTahfidzController::class, 'store'])
+        ->middleware('throttle:30,1,tahfidz-perpindahan:')->name('perpindahan.store');
     Route::get('/rapor', [RaporTahfidzController::class, 'index'])->name('rapor.index');
     Route::get('/rapor/kelompok/{kelompok}/cetak', [RaporTahfidzController::class, 'cetakKelompok'])->whereNumber('kelompok')->name('rapor.kelompok.cetak');
     Route::get('/target-rapor', [RaporTahfidzController::class, 'pengaturan'])->name('rapor.pengaturan');

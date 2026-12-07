@@ -22,8 +22,7 @@ class CapaianTahfidzService
 
     public function raporBanyak(array $siswaIds, TargetRaporTahfidz $target): array
     {
-        $terbaru = $this->terbaru($this->setoran()->whereIn('anggota.siswa_id', $siswaIds)
-            ->where('kelompok.tahun_pelajaran_id', $target->tahun_pelajaran_id)
+        $terbaru = $this->terbaru($this->setoranTahun($target->tahun_pelajaran_id, $siswaIds)
             ->whereDate('pertemuan.tanggal', '<=', $target->tanggal_rapor->toDateString()))->groupBy('siswa_id');
         $surah = SurahTahfidz::orderBy('nomor')->get()->keyBy('nomor');
 
@@ -60,6 +59,12 @@ class CapaianTahfidzService
             'riwayat' => $setoran->select('setoran_tahfidz.id', 'setoran_tahfidz.nomor_surah', 'setoran_tahfidz.nilai', 'pertemuan.tanggal as tanggal_setoran')
                 ->with('surah')->orderByDesc('pertemuan.tanggal')->orderByDesc('setoran_tahfidz.id')->paginate(15, ['*'], 'riwayat')->withQueryString(),
         ];
+    }
+
+    public function setoranTahun(int $tahunId, array $siswaIds): Builder
+    {
+        return $this->setoran()->where('kelompok.tahun_pelajaran_id', $tahunId)
+            ->whereIn('anggota.siswa_id', $siswaIds);
     }
 
     private function terbaru(Builder $setoran): Collection

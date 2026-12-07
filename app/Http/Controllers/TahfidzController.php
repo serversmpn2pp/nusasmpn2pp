@@ -99,7 +99,10 @@ class TahfidzController extends Controller
         $kelompok = KelompokTahfidz::with(['tahunPelajaran', 'pembimbing'])->findOrFail($kelompok);
         abort_unless($kelompok->aktif, 403);
 
-        return view('tahfidz.anggota', ['kelompok' => $kelompok, ...$this->layanan->pilihanAnggota($kelompok)]);
+        return view('tahfidz.anggota', [
+            'kelompok' => $kelompok, 'bolehPindah' => $this->akses->pindah($request->user()),
+            ...$this->layanan->pilihanAnggota($kelompok),
+        ]);
     }
 
     public function simpanAnggota(Request $request, int $kelompok)

@@ -4,15 +4,20 @@ namespace Tests\Feature;
 
 use App\Models\AbsensiSiswa;
 use App\Models\AnggotaKelas;
+use App\Models\Izin;
 use App\Models\Kelas;
 use App\Models\Pegawai;
 use App\Models\PengaturanAbsensi;
+use App\Models\PengecualianPresensiSiswa;
 use App\Models\Pengguna;
 use App\Models\Peran;
 use App\Models\Siswa;
 use App\Models\TahunPelajaran;
 use Carbon\Carbon;
+use DOMDocument;
+use DOMXPath;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Arr;
 use Tests\TestCase;
 
 class RincianPresensiSiswaTest extends TestCase
@@ -142,6 +147,102 @@ class RincianPresensiSiswaTest extends TestCase
         $this->actingAs($akun)->get($this->url($d))->assertForbidden();
     }
 
+    public function test_pdf_rekap_sia_memuat_rentang_dan_total_yang_sama_dengan_laporan(): void
+    {
+        $d = $this->fondasi();
+        PengecualianPresensiSiswa::create([
+            'tahun_pelajaran_id' => $d['tahun']->id, 'kelas_id' => $d['kelas']->id,
+            'tanggal_mulai' => '2026-10-06', 'tanggal_selesai' => '2026-10-06',
+            'jenis' => 'pjj', 'alasan' => 'PJJ untuk uji PDF', 'aktif' => true,
+            'kunci_pratinjau' => 'uji-pdf-sia', 'dampak_pratinjau' => [],
+        ]);
+        $filter = $this->filter($d);
+        $url = route('laporan-absensi.cetak-rekap-sia', $filter);
+        $sebelum = AbsensiSiswa::get()->toArray();
+        $index = $this->actingAs($d['admin'])->get(route('laporan-absensi.index', $filter))
+            ->assertOk()->assertSee($url)->assertSeeText('Cetak Rekap S/I/A');
+        $html = view('laporan-absensi.rekap-sia', [
+            ...$index->original->getData(), 'waktuCetak' => '07 Oktober 2026, 10:00',
+        ])->render();
+        $dom = new DOMDocument;
+        $dom->loadHTML($html, LIBXML_NOERROR | LIBXML_NOWARNING);
+        $xpath = new DOMXPath($dom);
+        $baris = [];
+        foreach ($xpath->query('//table[@class="rekap"]/tbody/tr') as $tr) {
+            $baris[] = array_map(fn ($td) => trim($td->textContent), iterator_to_array($xpath->query('td', $tr)));
+        }
+        $this->assertSame([
+            ['1', 'Alya Siswa Rincian', '1', '1', '1', '3'],
+            ['2', 'Bima Siswa Lain', '1', '0', '5', '6'],
+            ['Jumlah kelas', '2', '1', '6', '9'],
+        ], $baris);
+        $this->assertStringContainsString('28 September 2026 s.d. 07 Oktober 2026', $html);
+        $this->assertStringNotContainsString('CATATAN-SISWA-LAIN', $html);
+        $this->assertStringNotContainsString('7700000110', $html);
+        $pdf = $this->get($url)->assertOk()->assertHeader('Content-Type', 'application/pdf')
+            ->assertHeader('Content-Disposition', 'inline; filename=rekap-presensi-sia-viiia-rincian-2026-09-28-sd-2026-10-07.pdf');
+        $this->assertStringContainsString('no-store', $pdf->headers->get('Cache-Control'));
+        $this->assertStringContainsString('private', $pdf->headers->get('Cache-Control'));
+        $this->assertStringStartsWith('%PDF-', $pdf->getContent());
+        $this->assertSame($sebelum, AbsensiSiswa::get()->toArray());
+        $this->capture('rekap-sia-rentang', $pdf->getContent(), 'pdf');
+
+        $filterSemester = [...$filter, 'periode' => 'semester', 'tanggal_mulai' => '2026-07-01', 'tanggal_selesai' => '2026-12-31'];
+        $urlSemester = route('laporan-absensi.cetak-rekap-sia', $filterSemester);
+        $this->get(route('laporan-absensi.index', $filterSemester))->assertOk()->assertSee($urlSemester);
+        $semester = $this->get($urlSemester)->assertOk()->assertHeader('Content-Type', 'application/pdf');
+        $this->assertStringStartsWith('%PDF-', $semester->getContent());
+    }
+
+    public function test_pdf_rekap_sia_hanya_untuk_satu_kelas_dengan_izin_laporan_dan_ekspor(): void
+    {
+        $d = $this->fondasi();
+        $filter = $this->filter($d);
+        $url = route('laporan-absensi.cetak-rekap-sia', $filter);
+        $this->get($url)->assertRedirect(route('login'));
+
+        $pegawai = Pegawai::create(['nama_lengkap' => 'Wali Rekap Uji', 'aktif' => true]);
+        $wali = Pengguna::create(['nama' => 'Wali Rekap Uji', 'username' => 'wali-rekap-uji', 'kata_sandi' => 'test-pass',
+            'pegawai_id' => $pegawai->id, 'peran' => 'pegawai', 'aktif' => true, 'wajib_ganti_kata_sandi' => false]);
+        $peran = Peran::where('kode', 'wali_kelas')->firstOrFail();
+        $wali->daftarPeran()->attach($peran);
+        $d['kelas']->update(['wali_kelas_id' => $pegawai->id]);
+        $this->actingAs($wali)->get(route('laporan-absensi.index', $filter))->assertOk()->assertDontSeeText('Cetak Rekap S/I/A');
+        $this->get($url)->assertForbidden();
+        $peran->izin()->attach(Izin::where('kode', 'laporan.export')->firstOrFail());
+        $this->actingAs($wali->fresh())->get($url)->assertOk()->assertHeader('Content-Type', 'application/pdf');
+
+        $kelasLain = Kelas::create(['nama' => 'VIII.B Rincian', 'tingkat' => 8, 'tahun_pelajaran_id' => $d['tahun']->id, 'aktif' => true]);
+        $this->get(route('laporan-absensi.cetak-rekap-sia', [...$filter, 'kelas_id' => $kelasLain->id]))->assertNotFound();
+        $wali->daftarPeran()->sync([Peran::where('kode', 'petugas_inventaris')->firstOrFail()->id]);
+        $this->actingAs($wali->fresh())->get($url)->assertForbidden();
+        $tanpaKelas = Arr::except($filter, 'kelas_id');
+        $this->actingAs($d['admin'])->get(route('laporan-absensi.index', $tanpaKelas))->assertOk()->assertDontSeeText('Cetak Rekap S/I/A');
+        $this->getJson(route('laporan-absensi.cetak-rekap-sia', $tanpaKelas))->assertUnprocessable()->assertJsonValidationErrors('kelas_id');
+        $tahunLain = TahunPelajaran::create(['nama' => '2027/2028', 'tanggal_mulai' => '2027-07-01', 'aktif' => false]);
+        $this->get(route('laporan-absensi.cetak-rekap-sia', [...$filter, 'tahun_pelajaran_id' => $tahunLain->id]))->assertNotFound();
+    }
+
+    public function test_pdf_rekap_sia_mendukung_daftar_kelas_yang_panjang(): void
+    {
+        $d = $this->fondasi();
+        $this->actingAs($d['admin']);
+        $filter = [...$this->filter($d), 'periode' => 'semester'];
+        $url = route('laporan-absensi.cetak-rekap-sia', $filter);
+        for ($i = 3; $i <= 53; $i++) {
+            $nama = $i % 6 === 0 ? 'Rania Siswa Contoh Dengan Nama Panjang Untuk Uji Cetak' : 'Siswa Contoh '.str_pad((string) $i, 2, '0', STR_PAD_LEFT);
+            $siswa = Siswa::create(['nama_lengkap' => $nama, 'nis' => 'CETAK-'.$i, 'aktif' => true]);
+            AnggotaKelas::create(['tahun_pelajaran_id' => $d['tahun']->id, 'kelas_id' => $d['kelas']->id,
+                'siswa_id' => $siswa->id, 'nomor_absen' => $i, 'status_keanggotaan' => 'aktif']);
+            if ($i === 29 && getenv('NUSA_CAPTURE_RINCIAN_PRESENSI')) {
+                $this->capture('rekap-sia-29-siswa', $this->get($url)->assertOk()->getContent(), 'pdf');
+            }
+        }
+        $pdf = $this->get($url)->assertOk()->assertHeader('Content-Type', 'application/pdf');
+        $this->assertStringStartsWith('%PDF-', $pdf->getContent());
+        $this->capture('rekap-sia-53-siswa', $pdf->getContent(), 'pdf');
+    }
+
     private function filter(array $d): array
     {
         return ['tahun_pelajaran_id' => $d['tahun']->id, 'kelas_id' => $d['kelas']->id, 'periode' => 'rentang',
@@ -153,7 +254,7 @@ class RincianPresensiSiswaTest extends TestCase
         return route('laporan-absensi.show', ['anggotaKelas' => $d['anggota'], ...$this->filter($d), ...$filter]);
     }
 
-    private function capture(string $nama, string $html): void
+    private function capture(string $nama, string $isi, string $ekstensi = 'html'): void
     {
         if (! getenv('NUSA_CAPTURE_RINCIAN_PRESENSI')) {
             return;
@@ -162,7 +263,7 @@ class RincianPresensiSiswaTest extends TestCase
         if (! is_dir($dir)) {
             mkdir($dir, 0777, true);
         }
-        file_put_contents($dir.'/'.$nama.'.html', $html);
+        file_put_contents($dir.'/'.$nama.'.'.$ekstensi, $isi);
     }
 
     private function catat(array $d, string $tanggal, string $status, array $tambahan = []): void

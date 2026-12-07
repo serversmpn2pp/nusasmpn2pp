@@ -28,6 +28,7 @@ Future<void> _openSecurityExam(
   GoRouter? router,
   ExamNavigationGuard? navigationGuard,
   ExamAnswerDraftStore? drafts,
+  bool open = true,
 }) async {
   tester.view.physicalSize = const Size(390, 844);
   tester.view.devicePixelRatio = 1;
@@ -65,6 +66,7 @@ Future<void> _openSecurityExam(
     ),
   );
   await tester.pumpAndSettle();
+  if (!open) return;
   await tester.enterText(find.byKey(const Key('student-exam-token')), 'MULAI1');
   await tester.ensureVisible(find.byKey(const Key('student-exam-open')));
   await tester.tap(find.byKey(const Key('student-exam-open')));
@@ -74,6 +76,7 @@ Future<void> _openSecurityExam(
 class _SecurityRemote extends _FakeStudentExamRemoteDataSource {
   _SecurityRemote({
     super.upload,
+    super.matching,
     this.lockOnLeave = true,
     this.action = 'tahan',
   });
@@ -85,6 +88,9 @@ class _SecurityRemote extends _FakeStudentExamRemoteDataSource {
   bool completed = false;
   bool holdRecovery = false;
   bool loseAnswerResponseOnce = false;
+  bool returningFromList = false;
+  bool reorderOnResume = false;
+  int resumeCalls = 0;
   Completer<void>? answerGate;
   final events = <(String, Map<String, dynamic>)>[];
   @override
@@ -167,22 +173,39 @@ class _SecurityRemote extends _FakeStudentExamRemoteDataSource {
   Future<StudentExamSession> resume({
     required int participantId,
     required String device,
-  }) async => completed
-      ? StudentExamSession.fromJson(_completedJson())
-      : (await super.resume(
-          participantId: participantId,
-          device: device,
-        )).copyWith(
-          mode: serverLocked ? 'ditahan' : 'pengerjaan',
-          security: StudentExamSecurity.fromJson(security),
-        );
+  }) async {
+    resumeCalls++;
+    if (completed) return StudentExamSession.fromJson(_completedJson());
+    final session = await super.resume(
+      participantId: participantId,
+      device: device,
+    );
+    return session.copyWith(
+      mode: serverLocked ? 'ditahan' : 'pengerjaan',
+      security: StudentExamSecurity.fromJson(security),
+      questions: reorderOnResume
+          ? [
+              session.questions.first,
+              ...session.questions.skip(1).toList().reversed,
+            ]
+          : null,
+    );
+  }
 
   @override
-  Future<StudentExamSession> detail(int participantId) async => serverLocked
-      ? StudentExamSession.fromJson(_lockedJson())
-            .copyWith(security: StudentExamSecurity.fromJson(security))
-      : (await super.detail(participantId))
-            .copyWith(security: StudentExamSecurity.fromJson(security));
+  Future<StudentExamSession> detail(int participantId) async {
+    final session = serverLocked
+        ? StudentExamSession.fromJson(_lockedJson())
+        : returningFromList
+        ? fakeSession({
+            ..._confirmationJson(),
+            'peserta': _participantJson(status: 'sedang_mengerjakan'),
+            'memerlukan_token': false,
+            'sisa_detik': remainingSeconds,
+          })
+        : await super.detail(participantId);
+    return session.copyWith(security: StudentExamSecurity.fromJson(security));
+  }
 
   @override
   Future<StudentExamSaveResult> saveAnswer({
@@ -1116,6 +1139,84 @@ void main() {
       await tester.pumpAndSettle();
       expect(remote.lastAnswer, ['A']);
       expect(find.text('Organ pernapasan manusia adalah ....'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'lanjut dari daftar menyinkronkan Mode Aman, lalu membuka jawaban dan soal berdasarkan ID',
+    (tester) async {
+      final remote = _SecurityRemote(matching: true);
+      final journalStorage = _JournalMemoryStorage();
+      final draftStorage = _JournalMemoryStorage();
+      ExamAnswerDraftStore draftStore() =>
+          ExamAnswerDraftStore(draftStorage, () async => 'test-session');
+      const open = Key('student-exam-open');
+      const checkStatus = Key('student-exam-check-lock');
+      const essay = Key('student-exam-answer-102');
+      const pages = Key('student-exam-question-pages');
+
+      await _openSecurityExam(
+        tester,
+        remote,
+        journalStorage,
+        drafts: draftStore(),
+      );
+      await tester.tap(find.byKey(const Key('student-exam-next')));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(essay), 'Jawaban asli dari server.');
+      await tester.pump(const Duration(milliseconds: 800));
+      await tester.pumpAndSettle();
+      expect(remote.savedQuestions, [102]);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump();
+
+      remote
+        ..returningFromList = true
+        ..holdRecovery = true
+        ..reorderOnResume = true;
+      await _openSecurityExam(
+        tester,
+        remote,
+        journalStorage,
+        drafts: draftStore(),
+        open: false,
+      );
+      await tester.ensureVisible(find.byKey(open));
+      expect(find.text('Lanjutkan Ujian'), findsOneWidget);
+      expect(find.byKey(const Key('student-exam-token')), findsNothing);
+      await tester.tap(find.byKey(open));
+      await tester.pumpAndSettle();
+      expect(remote.resumeCalls, 0);
+      expect(remote.serverLocked, isTrue);
+      expect(find.textContaining('Menunggu pengawas'), findsOneWidget);
+      expect(find.byKey(pages), findsNothing);
+      final reconciled = remote.events
+          .where((event) => event.$1 == 'pemulihan')
+          .length;
+      expect(reconciled, greaterThan(0));
+
+      remote.serverLocked = false;
+      await tester.pump(const Duration(seconds: 15));
+      await tester.pumpAndSettle();
+      expect(remote.resumeCalls, 0);
+      expect(find.textContaining('Akses sudah dibuka'), findsOneWidget);
+      expect(find.byKey(pages), findsNothing);
+      await tester.tap(find.byKey(checkStatus));
+      await tester.pumpAndSettle();
+
+      expect(remote.resumeCalls, 1);
+      expect(remote.serverLocked, isFalse);
+      expect(
+        remote.events.where((event) => event.$1 == 'pemulihan'),
+        hasLength(reconciled),
+      );
+      expect(tester.widget<PageView>(find.byKey(pages)).controller!.page, 2);
+      expect(
+        tester.widget<TextField>(find.byKey(essay)).controller!.text,
+        'Jawaban asli dari server.',
+      );
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
     },
