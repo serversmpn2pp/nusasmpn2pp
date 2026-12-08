@@ -37,6 +37,8 @@ Daftar surah menggunakan nomor 78-114 sesuai [Juz 30](https://quran.com/id/juz/3
 5. Penyimpanan tidak menimpa riwayat sebelumnya. Siswa yang menyetorkan surah yang sama kembali akan memiliki percobaan baru. Pengiriman ulang formulir yang sama tidak membuat catatan ganda; formulir yang sudah berhasil disimpan tidak dapat dipakai kembali dengan isi berbeda.
 6. Nilai kolektif mengikuti rekap, rapor, dan alur publikasi yang sama dengan input tunggal. Notifikasi siswa dan orang tua tetap dikirim saat pembimbing **Selesaikan pertemuan**, bukan setiap kali tabel disimpan. Pertemuan selesai tidak menerima setoran baru.
 
+Pada **Input kolektif** dan **Edit nilai kolektif**, tekan **Layar penuh** di atas tabel setelah memilih surah. Nama siswa dan judul surah tetap menempel saat tabel digulir. Tombol simpan dan alasan koreksi tetap tersedia. Tekan **Keluar layar penuh** atau `Esc` untuk kembali tanpa menghapus isian. Mode ini hanya mengubah tampilan web; tidak memerlukan migrasi atau AAB baru.
+
 Input kolektif hanya tersedia pada web untuk pembimbing kelompok yang masih aktif. Administrator atau koordinator yang bukan pembimbing tidak mendapat hak input tambahan. Migrasi `2026_11_19_000001_buat_batch_setoran_tahfidz.php` menyiapkan penanda pengiriman agar pengiriman ulang aman; tidak mengubah nilai yang sudah ada. Jalankan `php artisan migrate --force` pada server setelah menarik pembaruan. Tidak diperlukan AAB baru.
 
 ## Rekap perkembangan

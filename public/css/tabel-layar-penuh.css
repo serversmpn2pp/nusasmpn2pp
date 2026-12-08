@@ -1,0 +1,18 @@
+body:has([data-bulk-fullscreen]), .app-content:has([data-bulk-fullscreen]) { overflow: hidden; }
+[data-bulk-workspace][data-bulk-fullscreen] {
+    position: fixed;
+    inset: 0;
+    z-index: 1000;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+    overflow: hidden;
+    background: var(--panel, #fff);
+}
+[data-bulk-fullscreen-toggle] > span { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+[data-bulk-fullscreen-toggle][hidden], [data-bulk-fullscreen-toggle] > span[hidden] { display: none !important; }

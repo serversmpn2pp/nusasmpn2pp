@@ -113,6 +113,18 @@
 .tf-kolektif-save { justify-content: space-between; }
 .tf-kolektif-save > span { font-size: 14px; color: var(--ui-muted, #445d71); }
 .tf-kolektif-error { display: block; color: #b42332; font-size: 12px; margin-top: 6px; }
+.tf-kolektif-heading { min-width: 0; overflow-wrap: anywhere; }
+.tf-kolektif-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.tf-kolektif-fullscreen-context { display: none; margin: 4px 0 0; font-size: 13px; }
+[data-bulk-fullscreen] .tf-kolektif-band { padding-block: 10px; border-radius: 0; }
+[data-bulk-fullscreen] .tf-kolektif-fullscreen-context { display: block; }
+[data-bulk-fullscreen] .tf-kolektif-form { display: grid; grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); min-height: 0; }
+[data-bulk-fullscreen] .tf-kolektif-form[data-tf-mode="koreksi"] { grid-template-rows: minmax(0, 1fr) auto auto; }
+[data-bulk-fullscreen] .tf-kolektif-scroll { min-height: 0; max-height: none; }
+[data-bulk-fullscreen] .tf-kolektif-table :is(th, td) { padding-block: 8px; }
+[data-bulk-fullscreen] .tf-kolektif-reason { padding: 8px 18px; border-top: 1px solid var(--ui-divider, #d5e1ed); }
+.tf-page [data-bulk-fullscreen] .tf-kolektif-reason .textarea { min-height: 56px; max-height: max(56px, 18dvh); }
+[data-bulk-fullscreen] .tf-kolektif-save { padding-block: 10px; border-radius: 0; }
 
 @media (max-width: 760px) {
     .tf-rekap-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -130,6 +142,9 @@
 @media (max-width: 520px) {
     .tf-kolektif-table .tf-kolektif-student { width: 148px; min-width: 148px; max-width: 148px; }
     .tf-kolektif-table :is(th, td) { width: 124px; min-width: 124px; max-width: 124px; padding: 10px; }
+    [data-bulk-fullscreen] :is(.tf-kolektif-band, .tf-kolektif-reason, .tf-kolektif-save) { padding-inline: 12px; }
+    [data-bulk-fullscreen] .tf-kolektif-actions { flex: 1 1 100%; justify-content: space-between; gap: 6px 8px; }
+    .tf-page [data-bulk-fullscreen] :is(.tf-kolektif-actions, .tf-kolektif-save) > .button { width: auto; min-height: 44px; padding-inline: 9px; }
     .tf-filters, .tf-facts, .tf-transfer-fields, .tf-transfer-log { grid-template-columns: minmax(0, 1fr); }
     .tf-transfer-group + .tf-transfer-group { padding: 12px 0 0; border-inline-start: 0; border-block-start: 1px solid var(--ui-divider, #d5e1ed); }
     .tf-rekap-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }

@@ -68,99 +68,107 @@
                 $tokenBatch = is_string($tokenBatch) && \Illuminate\Support\Str::isUuid($tokenBatch)
                     ? $tokenBatch : (string) \Illuminate\Support\Str::uuid();
             @endphp
-            <form method="POST" action="{{ route($koreksi ? 'tahfidz.kolektif.update' : 'tahfidz.kolektif.store', [$kelompok, $pertemuan]) }}"
-                class="tf-surface tf-section" data-tf-batch-form data-tf-mode="{{ $koreksi ? 'koreksi' : 'baru' }}">
-                @csrf
-                @if ($koreksi)
-                    @method('PATCH')
-                @else
-                    <input type="hidden" name="token_batch" value="{{ $tokenBatch }}">
-                @endif
-                <input type="hidden" name="siswa" value="{{ $siswaDipilih }}">
-                <input type="hidden" name="page" value="{{ $anggota->currentPage() }}">
-                @foreach ($surahDipilih as $item)
-                    <input type="hidden" name="surah[]" value="{{ $item->nomor }}">
-                @endforeach
-                <header class="tf-band">
-                    <h2 id="tf-tabel-kolektif">{{ $koreksi ? 'Nilai setoran terakhir pada pertemuan ini' : 'Nilai setoran baru' }}</h2>
-                    <span>{{ $anggota->firstItem() }}-{{ $anggota->lastItem() }} dari {{ $anggota->total() }} siswa</span>
+            <section class="tf-surface tf-section" id="tabel-nilai-tahfidz" aria-labelledby="tf-tabel-kolektif" data-bulk-workspace>
+                <header class="tf-band tf-kolektif-band">
+                    <div class="tf-kolektif-heading">
+                        <h2 id="tf-tabel-kolektif">{{ $koreksi ? 'Nilai setoran terakhir pada pertemuan ini' : 'Nilai setoran baru' }}</h2>
+                        <p class="tf-kolektif-fullscreen-context">{{ $kelompok->nama }} &middot; {{ $pertemuan->tanggal->locale('id')->translatedFormat('j F Y') }}</p>
+                    </div>
+                    <div class="tf-kolektif-actions">
+                        <span>{{ $anggota->firstItem() }}-{{ $anggota->lastItem() }} dari {{ $anggota->total() }} siswa</span>
+                        <x-tombol-layar-penuh-tabel target="tabel-nilai-tahfidz" />
+                    </div>
                 </header>
-                <div class="tf-kolektif-scroll" tabindex="0" role="region" aria-labelledby="tf-tabel-kolektif">
-                    <table class="tf-kolektif-table">
-                        <thead>
-                            <tr>
-                                <th scope="col" class="tf-kolektif-student">Siswa</th>
-                                @foreach ($surahDipilih as $item)
-                                    <th scope="col" id="tf-kolom-{{ $item->nomor }}">{{ $item->nama }}</th>
-                                @endforeach
-                            </tr>
-                        </thead>
-                        <tbody>
-                            @foreach ($anggota as $pesertaBaris)
+                <form method="POST" action="{{ route($koreksi ? 'tahfidz.kolektif.update' : 'tahfidz.kolektif.store', [$kelompok, $pertemuan]) }}"
+                    class="tf-kolektif-form" data-tf-batch-form data-tf-mode="{{ $koreksi ? 'koreksi' : 'baru' }}">
+                    @csrf
+                    @if ($koreksi)
+                        @method('PATCH')
+                    @else
+                        <input type="hidden" name="token_batch" value="{{ $tokenBatch }}">
+                    @endif
+                    <input type="hidden" name="siswa" value="{{ $siswaDipilih }}">
+                    <input type="hidden" name="page" value="{{ $anggota->currentPage() }}">
+                    @foreach ($surahDipilih as $item)
+                        <input type="hidden" name="surah[]" value="{{ $item->nomor }}">
+                    @endforeach
+                    <div class="tf-kolektif-scroll" tabindex="0" role="region" aria-label="{{ $koreksi ? 'Tabel koreksi setoran' : 'Tabel setoran baru' }}">
+                        <table class="tf-kolektif-table">
+                            <thead>
                                 <tr>
-                                    <th scope="row" class="tf-kolektif-student">
-                                        <span>{{ $pesertaBaris->siswa->nama_lengkap }}</span>
-                                        <a class="tf-kolektif-history" href="{{ route('tahfidz.anggota.riwayat', [$kelompok, $pesertaBaris]) }}">Riwayat <i data-lucide="arrow-up-right" aria-hidden="true"></i></a>
-                                    </th>
+                                    <th scope="col" class="tf-kolektif-student">Siswa</th>
                                     @foreach ($surahDipilih as $item)
-                                        @php
-                                            $key = $pesertaBaris->id.'.'.$item->nomor;
-                                            $acuan = $terakhir->get($pesertaBaris->id)?->get($item->nomor);
-                                            $inputId = 'tf-nilai-'.$pesertaBaris->id.'-'.$item->nomor;
-                                            $kolomNilai = $koreksi ? 'koreksi.'.$acuan?->id.'.nilai' : 'nilai.'.$key;
-                                            $namaNilai = $koreksi ? 'koreksi['.$acuan?->id.'][nilai]' : 'nilai['.$pesertaBaris->id.']['.$item->nomor.']';
-                                            $nilaiBaru = old($kolomNilai, $koreksi ? $acuan?->labelNilai() : null);
-                                            $nilaiAwal = $koreksi ? old('koreksi.'.$acuan?->id.'.nilai_awal', $acuan?->nilai) : null;
-                                            $nilaiAwal = is_numeric($nilaiAwal) ? $nilaiAwal : $acuan?->nilai;
-                                        @endphp
-                                        <td>
-                                            @if ($koreksi && ! $acuan)
-                                                <span class="tf-kolektif-reference">Tidak ada setoran</span>
-                                            @else
-                                            @if ($koreksi)
-                                                <input type="hidden" name="koreksi[{{ $acuan->id }}][nilai_awal]" value="{{ $nilaiAwal }}">
-                                            @endif
-                                            <label class="tf-kolektif-label" for="{{ $inputId }}">Nilai {{ $item->nama }} - {{ $pesertaBaris->siswa->nama_lengkap }}</label>
-                                            <input id="{{ $inputId }}" class="input @error($kolomNilai) is-invalid @enderror"
-                                                type="text" inputmode="decimal" maxlength="6" pattern="[0-9]{1,3}([,.][0-9]{1,2})?"
-                                                name="{{ $namaNilai }}" @if ($koreksi) data-tf-nilai-awal="{{ $nilaiAwal }}" @endif
-                                                value="{{ is_scalar($nilaiBaru) ? $nilaiBaru : '' }}" autocomplete="off" placeholder="-"
-                                                aria-describedby="{{ $inputId }}-acuan{{ $errors->has($kolomNilai) ? ' '.$inputId.'-error' : '' }}"
-                                                @error($kolomNilai) aria-invalid="true" @enderror data-tf-batch-cell>
-                                            <span id="{{ $inputId }}-acuan" class="tf-kolektif-reference">
-                                                @if ($koreksi)
-                                                    Tersimpan: <strong>{{ $acuan->labelNilai() }}</strong>
-                                                @elseif ($acuan)
-                                                    Terakhir: <strong>{{ $acuan->labelNilai() }}</strong>
-                                                    <span>{{ \Illuminate\Support\Carbon::parse($acuan->tanggal_setoran)->format('d/m/Y') }}</span>
-                                                @else
-                                                    Belum ada setoran
-                                                @endif
-                                            </span>
-                                            @error($kolomNilai)
-                                                <span id="{{ $inputId }}-error" class="tf-kolektif-error">{{ $message }}</span>
-                                            @enderror
-                                            @endif
-                                        </td>
+                                        <th scope="col" id="tf-kolom-{{ $item->nomor }}">{{ $item->nama }}</th>
                                     @endforeach
                                 </tr>
-                            @endforeach
-                        </tbody>
-                    </table>
-                </div>
-                @if ($koreksi)
-                    <div class="tf-form-body">
-                        <div class="field">
-                            <label for="tf-alasan-koreksi">Alasan koreksi</label>
-                            <textarea id="tf-alasan-koreksi" name="alasan" class="textarea" rows="2" maxlength="500" required>{{ is_string(old('alasan')) ? old('alasan') : '' }}</textarea>
-                        </div>
+                            </thead>
+                            <tbody>
+                                @foreach ($anggota as $pesertaBaris)
+                                    <tr>
+                                        <th scope="row" class="tf-kolektif-student">
+                                            <span>{{ $pesertaBaris->siswa->nama_lengkap }}</span>
+                                            <a class="tf-kolektif-history" href="{{ route('tahfidz.anggota.riwayat', [$kelompok, $pesertaBaris]) }}">Riwayat <i data-lucide="arrow-up-right" aria-hidden="true"></i></a>
+                                        </th>
+                                        @foreach ($surahDipilih as $item)
+                                            @php
+                                                $key = $pesertaBaris->id.'.'.$item->nomor;
+                                                $acuan = $terakhir->get($pesertaBaris->id)?->get($item->nomor);
+                                                $inputId = 'tf-nilai-'.$pesertaBaris->id.'-'.$item->nomor;
+                                                $kolomNilai = $koreksi ? 'koreksi.'.$acuan?->id.'.nilai' : 'nilai.'.$key;
+                                                $namaNilai = $koreksi ? 'koreksi['.$acuan?->id.'][nilai]' : 'nilai['.$pesertaBaris->id.']['.$item->nomor.']';
+                                                $nilaiBaru = old($kolomNilai, $koreksi ? $acuan?->labelNilai() : null);
+                                                $nilaiAwal = $koreksi ? old('koreksi.'.$acuan?->id.'.nilai_awal', $acuan?->nilai) : null;
+                                                $nilaiAwal = is_numeric($nilaiAwal) ? $nilaiAwal : $acuan?->nilai;
+                                            @endphp
+                                            <td>
+                                                @if ($koreksi && ! $acuan)
+                                                    <span class="tf-kolektif-reference">Tidak ada setoran</span>
+                                                @else
+                                                    @if ($koreksi)
+                                                        <input type="hidden" name="koreksi[{{ $acuan->id }}][nilai_awal]" value="{{ $nilaiAwal }}">
+                                                    @endif
+                                                    <label class="tf-kolektif-label" for="{{ $inputId }}">Nilai {{ $item->nama }} - {{ $pesertaBaris->siswa->nama_lengkap }}</label>
+                                                    <input id="{{ $inputId }}" class="input @error($kolomNilai) is-invalid @enderror"
+                                                        type="text" inputmode="decimal" maxlength="6" pattern="[0-9]{1,3}([,.][0-9]{1,2})?"
+                                                        name="{{ $namaNilai }}" @if ($koreksi) data-tf-nilai-awal="{{ $nilaiAwal }}" @endif
+                                                        value="{{ is_scalar($nilaiBaru) ? $nilaiBaru : '' }}" autocomplete="off" placeholder="-"
+                                                        aria-describedby="{{ $inputId }}-acuan{{ $errors->has($kolomNilai) ? ' '.$inputId.'-error' : '' }}"
+                                                        @error($kolomNilai) aria-invalid="true" @enderror data-tf-batch-cell>
+                                                    <span id="{{ $inputId }}-acuan" class="tf-kolektif-reference">
+                                                        @if ($koreksi)
+                                                            Tersimpan: <strong>{{ $acuan->labelNilai() }}</strong>
+                                                        @elseif ($acuan)
+                                                            Terakhir: <strong>{{ $acuan->labelNilai() }}</strong>
+                                                            <span>{{ \Illuminate\Support\Carbon::parse($acuan->tanggal_setoran)->format('d/m/Y') }}</span>
+                                                        @else
+                                                            Belum ada setoran
+                                                        @endif
+                                                    </span>
+                                                    @error($kolomNilai)
+                                                        <span id="{{ $inputId }}-error" class="tf-kolektif-error">{{ $message }}</span>
+                                                    @enderror
+                                                @endif
+                                            </td>
+                                        @endforeach
+                                    </tr>
+                                @endforeach
+                            </tbody>
+                        </table>
                     </div>
-                @endif
-                <div class="tf-save tf-kolektif-save">
-                    <span role="status" aria-live="polite" data-tf-batch-count>0 {{ $koreksi ? 'nilai diubah' : 'setoran baru' }}</span>
-                    <button type="submit" class="button button-primary" data-tf-batch-save><i data-lucide="save" aria-hidden="true"></i> {{ $koreksi ? 'Simpan koreksi' : 'Simpan kolektif' }}</button>
-                </div>
-            </form>
+                    @if ($koreksi)
+                        <div class="tf-form-body tf-kolektif-reason">
+                            <div class="field">
+                                <label for="tf-alasan-koreksi">Alasan koreksi</label>
+                                <textarea id="tf-alasan-koreksi" name="alasan" class="textarea" rows="2" maxlength="500" required>{{ is_string(old('alasan')) ? old('alasan') : '' }}</textarea>
+                            </div>
+                        </div>
+                    @endif
+                    <div class="tf-save tf-kolektif-save">
+                        <span role="status" aria-live="polite" data-tf-batch-count>0 {{ $koreksi ? 'nilai diubah' : 'setoran baru' }}</span>
+                        <button type="submit" class="button button-primary" data-tf-batch-save><i data-lucide="save" aria-hidden="true"></i> {{ $koreksi ? 'Simpan koreksi' : 'Simpan kolektif' }}</button>
+                    </div>
+                </form>
+            </section>
             <div class="tf-pagination">{{ $anggota->links() }}</div>
         @endif
     </div>

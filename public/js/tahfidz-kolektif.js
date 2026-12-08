@@ -26,6 +26,14 @@
 
     const form = document.querySelector('[data-tf-batch-form]');
     if (!form) return;
+    const scroll = form.querySelector('.tf-kolektif-scroll');
+    const corner = scroll.querySelector('thead th');
+    if (window.ResizeObserver) {
+        new ResizeObserver(() => {
+            scroll.style.scrollPaddingBlockStart = `${corner.offsetHeight}px`;
+            scroll.style.scrollPaddingInlineStart = `${corner.offsetWidth}px`;
+        }).observe(corner);
+    }
     const cells = [...form.querySelectorAll('[data-tf-batch-cell]')];
     const save = form.querySelector('[data-tf-batch-save]');
     const count = form.querySelector('[data-tf-batch-count]');

@@ -55,6 +55,7 @@ try {
             if (fixture === 'empty') {
                 const filter = root.locator('[data-tf-batch-filter]');
                 const all = filter.getByRole('checkbox', {name: 'Centang semua surah', exact: true});
+                assert.equal(await root.locator('[data-bulk-fullscreen-toggle]').count(), 0);
                 assert.equal(await filter.locator('input[name="surah[]"]').count(), 37);
                 await all.check();
                 assert.equal(await filter.locator('input[name="surah[]"]:checked').count(), 37);
@@ -104,7 +105,7 @@ try {
                     await cells.first().fill('');
                 }
                 if (fixture === 'full') {
-                    const region = root.getByRole('region', {name: 'Nilai setoran baru', exact: true});
+                    const region = root.getByRole('region', {name: 'Tabel setoran baru', exact: true});
                     assert.ok(await region.evaluate(el => el.scrollWidth > el.clientWidth));
                     await region.evaluate(el => { el.scrollLeft = 300; });
                     assert.ok(await table.locator('.tf-kolektif-student').first().evaluate(el => {
@@ -137,8 +138,95 @@ try {
             screenshots++;
         }
     }
+
+    for (const [fixture, width, height, mode] of [
+        ['full', 1366, 768, 'native'],
+        ['koreksipenuh', 1280, 720, 'viewport'],
+        ['full', 390, 844, 'viewport'],
+        ['koreksipenuh', 320, 568, 'viewport'],
+    ]) {
+        await page.setViewportSize({width, height});
+        await page.goto('http://localhost/_tf-batch-qa/' + fixture);
+        if (mode === 'viewport') {
+            await page.evaluate(() => Object.defineProperty(document, 'fullscreenEnabled', {value: false}));
+        }
+        const workspace = page.locator('#tabel-nilai-tahfidz');
+        const toggle = workspace.locator('[data-bulk-fullscreen-toggle]');
+        const scroll = workspace.locator('.tf-kolektif-scroll');
+        const fields = workspace.locator('[data-tf-batch-cell]');
+        const filter = page.locator('[data-tf-batch-filter]');
+        const reason = workspace.getByLabel('Alasan koreksi');
+        const correction = fixture === 'koreksipenuh';
+        const original = [await fields.first().inputValue(), await fields.nth(1).inputValue()];
+        const originalWidth = await scroll.evaluate(el => el.clientWidth);
+        await page.evaluate(() => { window.originalTahfidzForm = document.querySelector('[data-tf-batch-form]'); });
+        await fields.first().fill('0');
+        if (correction) await reason.fill('Pengecekan ulang setoran siswa.');
+        await toggle.click();
+        await workspace.getByRole('button', {name: 'Keluar layar penuh', exact: true}).waitFor();
+        assert.equal(await workspace.getAttribute('data-bulk-fullscreen'), mode);
+        assert.equal(await fields.first().inputValue(), '0');
+        assert.equal(await filter.evaluate(el => el.inert), true);
+        assert.equal(await workspace.getAttribute('aria-modal'), 'true');
+        assert.ok(await workspace.locator('.tf-kolektif-fullscreen-context').isVisible());
+        assert.equal(submissions.length, 0);
+
+        const area = await workspace.evaluate(el => {
+            const panel = el.getBoundingClientRect();
+            const scroll = el.querySelector('.tf-kolektif-scroll').getBoundingClientRect();
+            const save = el.querySelector('[data-tf-batch-save]').getBoundingClientRect();
+            const reason = el.querySelector('[name="alasan"]')?.getBoundingClientRect();
+            return {
+                fillsViewport: Math.abs(panel.top) <= 1 && Math.abs(panel.left) <= 1 &&
+                    Math.abs(panel.right - innerWidth) <= 1 && Math.abs(panel.bottom - innerHeight) <= 1,
+                scrollWidth: scroll.width,
+                scrollHeight: scroll.height,
+                tableUsable: scroll.height >= 150 && scroll.bottom <= save.top &&
+                    (!reason || (scroll.bottom <= reason.top && reason.bottom <= save.top)),
+                saveVisible: save.top >= 0 && save.left >= 0 && save.bottom <= innerHeight && save.right <= innerWidth,
+            };
+        });
+        assert.ok(area.fillsViewport && area.tableUsable && area.saveVisible, JSON.stringify({fixture, width, area}));
+        if (width >= 1280) assert.ok(area.scrollWidth > originalWidth + 100, 'Tabel belum melebar di laptop');
+
+        await fields.nth(1).fill('91,5');
+        await fields.first().focus();
+        await fields.first().press('Enter');
+        assert.ok(await fields.nth(1).evaluate(el => el === document.activeElement));
+        const sticky = await scroll.evaluate(el => {
+            el.scrollLeft = 360;
+            el.scrollTop = 240;
+            const bounds = el.getBoundingClientRect();
+            const column = el.querySelector('thead th').getBoundingClientRect();
+            const student = el.querySelector('tbody tr:nth-child(5) th').getBoundingClientRect();
+            return el.scrollLeft > 0 && el.scrollTop > 0 &&
+                Math.abs(column.top - bounds.top) <= 2 && Math.abs(student.left - bounds.left) <= 2;
+        });
+        assert.ok(sticky, 'Judul surah atau nama siswa ikut bergeser');
+        const png = await page.screenshot({path: resolve(output, 'layar-penuh-' + fixture + '-' + width + '.png')});
+        assert.equal(png.readUInt32BE(16), width);
+        assert.equal(png.readUInt32BE(20), height);
+        screenshots++;
+
+        if (mode === 'native') await toggle.click();
+        else await fields.nth(1).press('Escape');
+        await workspace.getByRole('button', {name: 'Layar penuh', exact: true}).waitFor();
+        assert.equal(await workspace.getAttribute('data-bulk-fullscreen'), null);
+        assert.equal(await workspace.getAttribute('aria-modal'), null);
+        assert.equal(await filter.evaluate(el => el.inert), false);
+        assert.equal(await page.evaluate(() => window.originalTahfidzForm === document.querySelector('[data-tf-batch-form]')), true);
+        assert.equal(await fields.first().inputValue(), '0');
+        assert.equal(await fields.nth(1).inputValue(), '91,5');
+        assert.equal(await workspace.locator('[data-tf-batch-count]').textContent(), correction ? '2 nilai diubah' : '2 setoran baru');
+        if (correction) assert.equal(await reason.inputValue(), 'Pengecekan ulang setoran siswa.');
+        await fields.first().fill(original[0]);
+        await fields.nth(1).fill(original[1]);
+    }
+
     await page.goto('http://localhost/_tf-batch-qa/table');
     const fields = page.locator('[data-tf-batch-cell]');
+    await page.getByRole('button', {name: 'Layar penuh', exact: true}).click();
+    await page.getByRole('button', {name: 'Keluar layar penuh', exact: true}).waitFor();
     await fields.first().fill('0');
     await fields.nth(1).fill('90,25');
     await page.getByRole('button', {name: 'Simpan kolektif'}).click();
@@ -150,6 +238,8 @@ try {
     assert.ok(submissions[0].get('token_batch'));
 
     await page.goto('http://localhost/_tf-batch-qa/koreksi');
+    await page.getByRole('button', {name: 'Layar penuh', exact: true}).click();
+    await page.getByRole('button', {name: 'Keluar layar penuh', exact: true}).waitFor();
     await fields.first().fill('87,25');
     await fields.last().fill('0');
     await page.getByLabel('Alasan koreksi').fill('Pemeriksaan ulang nilai setoran.');
@@ -157,10 +247,11 @@ try {
     await page.getByText('Batch received', {exact: true}).waitFor();
     assert.equal(submissions.length, 2);
     assert.equal(submissions[1].get('_method'), 'PATCH');
+    assert.equal(submissions[1].get('alasan'), 'Pemeriksaan ulang nilai setoran.');
     const updates = [...submissions[1]].filter(([key]) => /^koreksi\[\d+\]\[nilai\]$/.test(key)).map(([, value]) => value);
     assert.deepEqual(updates, ['87,25', '82', '0']);
     assert.deepEqual(errors, []);
-    console.log(JSON.stringify({screenshots, submissions: submissions.length, errors}));
+    console.log(JSON.stringify({screenshots, fullscreenCases: 4, submissions: submissions.length, errors}));
 } finally {
     await browser.close();
 }

@@ -34,11 +34,13 @@ class TahfidzKolektifTest extends TestCase
         $this->get(route('tahfidz.pertemuan.show', [$kelompok, $pertemuan]))
             ->assertOk()->assertSee('Catat setoran')->assertSee('Input kolektif');
         $kosong = $this->get($this->url($kelompok, $pertemuan))->assertOk()
-            ->assertSee('Belum ada surah yang dipilih.')->assertDontSee('data-tf-batch-form', false);
+            ->assertSee('Belum ada surah yang dipilih.')->assertDontSee('data-tf-batch-form', false)
+            ->assertDontSee('data-bulk-fullscreen-toggle', false);
         $this->capture('empty', $kosong->getContent());
         $tabel = $this->get($this->url($kelompok, $pertemuan, ['surah' => [112, 113, 114]]))
             ->assertOk()->assertViewHas('surahDipilih', fn ($surah) => $surah->pluck('nomor')->all() === [112, 113, 114])
             ->assertViewHas('anggota', fn ($items) => $items->total() === 2)->assertSee('Murid Simulasi 01')->assertSee('Murid Simulasi 02')
+            ->assertSee('aria-controls="tabel-nilai-tahfidz"', false)->assertSee('tabel-layar-penuh.js')
             ->assertSee('data-sidebar-search-text="akademik penilaian tahfidz"', false);
         $this->capture('table', $tabel->getContent());
         $this->assertStringContainsString('no-store', $tabel->headers->get('Cache-Control'));
@@ -315,6 +317,7 @@ class TahfidzKolektifTest extends TestCase
         $url = $this->urlKoreksi($kelompok, $pertemuan);
         $form = $this->get($url)->assertOk()->assertSeeText('Edit Nilai Kolektif Tahfidz')
             ->assertSeeText('Centang semua surah')->assertSee('name="koreksi['.$a->id.'][nilai]"', false)
+            ->assertSee('aria-controls="tabel-nilai-tahfidz"', false)->assertSeeText('Keluar layar penuh')
             ->assertDontSee('name="koreksi['.$lama->id.'][nilai]"', false)->assertDontSeeText('Selesaikan pertemuan');
         $this->capture('koreksi', $form->getContent());
         $this->assertStringContainsString('no-store', $form->headers->get('Cache-Control'));

@@ -162,10 +162,7 @@
                 <div class="bulk-grade-heading-actions">
                     <span class="badge {{ $dipublikasikan ? 'badge-active' : 'badge-warning' }}" data-bulk-publication>{{ $dipublikasikan ? 'Dipublikasikan' : 'Draf' }}</span>
                     @if ($anggota->isNotEmpty())
-                        <button type="button" class="button button-muted button-sm" title="Layar penuh" aria-controls="tabel-nilai-kolektif" data-bulk-fullscreen-toggle hidden>
-                            <span data-bulk-expand-label><i data-lucide="maximize" aria-hidden="true"></i> Layar penuh</span>
-                            <span data-bulk-exit-label hidden><i data-lucide="minimize" aria-hidden="true"></i> Keluar layar penuh</span>
-                        </button>
+                        <x-tombol-layar-penuh-tabel target="tabel-nilai-kolektif" />
                     @endif
                 </div>
             </div>
