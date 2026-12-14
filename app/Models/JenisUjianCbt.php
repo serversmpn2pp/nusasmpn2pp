@@ -9,6 +9,8 @@ class JenisUjianCbt extends Model
 {
     protected $table = 'jenis_ujian_cbt';
 
+    public const KODE_TKA = 'TKA';
+
     protected $fillable = [
         'kode',
         'nama',

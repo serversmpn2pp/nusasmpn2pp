@@ -6,6 +6,7 @@ use App\Models\JadwalUjianCbt;
 use App\Models\KegiatanUjianCbt;
 use App\Models\Pengguna;
 use App\Models\PesertaUjianCbt;
+use App\Models\UjianCbt;
 use App\Services\Cbt\FinalisasiHasilUjianTerpusatService;
 use App\Services\Cbt\SinkronkanPelaksanaanUjianTerpusat;
 use App\Services\Cbt\TerapkanNilaiCbtService;
@@ -107,6 +108,7 @@ class HasilUjianTerpusatMobileService
             ->with(['mataPelajaran:id,nama', 'sesiKegiatanUjianCbt:id,nama', 'kelas:id,nama', 'ujianCbt'])
             ->orderBy('tanggal')->orderBy('waktu_mulai')->orderBy('tingkat')]);
         $jadwal = $this->jadwalDalamCakupan($pengguna, $kegiatan);
+        $paketTka = UjianCbt::query()->whereKey($jadwal->pluck('ujian_cbt_id')->all())->tka()->pluck('id')->flip();
 
         $jadwalId = filled($filter['jadwal_id'] ?? null) ? (int) $filter['jadwal_id'] : null;
         $terpilih = $jadwalId ? $jadwal->firstWhere('id', $jadwalId) : $jadwal->first(fn ($item) => $item->ujianCbt);
@@ -139,14 +141,16 @@ class HasilUjianTerpusatMobileService
                 'waktu' => $item->labelWaktu(),
                 'tingkat' => (int) $item->tingkat,
                 'jumlah_peserta' => $item->ujianCbt?->pesertaUjianCbt()->count() ?? 0,
-                'dapat_menerapkan_nilai' => $item->ujianCbt?->dapatDikelolaOleh($pengguna) ?? false,
+                'dapat_menerapkan_nilai' => ! $paketTka->has($item->ujian_cbt_id)
+                    && ($item->ujianCbt?->dapatDikelolaOleh($pengguna) ?? false),
                 'status_hasil' => $item->ujianCbt?->tampilkan_hasil
                     ? 'dipublikasikan'
                     : ($item->ujianCbt?->hasil_difinalisasi_pada ? 'final' : 'draf'),
                 'paket_tersedia' => (bool) $item->ujianCbt,
             ])->values(),
             'jadwal_terpilih_id' => $terpilih ? (int) $terpilih->id : null,
-            'dapat_menerapkan_nilai' => $terpilih?->ujianCbt?->dapatDikelolaOleh($pengguna) ?? false,
+            'dapat_menerapkan_nilai' => $terpilih && ! $paketTka->has($terpilih->ujian_cbt_id)
+                && ($terpilih->ujianCbt?->dapatDikelolaOleh($pengguna) ?? false),
             'finalisasi' => $terpilih?->ujianCbt
                 ? $this->finalisasiHasil->ringkasan($pengguna, $terpilih->ujianCbt)
                 : $this->finalisasiKosong(),

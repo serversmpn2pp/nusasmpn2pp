@@ -97,7 +97,7 @@ class UjianCbtController extends Controller
         abort_unless($ujianCbt->ujianTerpusat(), 404);
 
         $data = $this->rapikanData($request, $request->validate($this->aturanValidasi($ujianCbt)));
-        $kelasPeserta = $this->pastikanKelasPesertaCocok($data);
+        $kelasPeserta = $this->pastikanKelasPesertaCocok($data, $ujianCbt);
         $data = $this->lengkapiTokenJikaPerlu($data);
 
         DB::transaction(function () use ($ujianCbt, $data, $kelasPeserta) {
@@ -249,7 +249,7 @@ class UjianCbtController extends Controller
         ])->prepend('terpusat', 'alur')->all();
     }
 
-    private function pastikanKelasPesertaCocok(array $data): array
+    private function pastikanKelasPesertaCocok(array $data, ?UjianCbt $ujianCbt = null): array
     {
         $kelasPeserta = collect($data['kelas_peserta'])
             ->filter(fn ($item) => filter_var($item['dipilih'] ?? false, FILTER_VALIDATE_BOOLEAN))
@@ -264,6 +264,11 @@ class UjianCbtController extends Controller
         }
 
         $jenisUjian = JenisUjianCbt::find($data['jenis_ujian_cbt_id']);
+        $tka = $jenisUjian?->kode === JenisUjianCbt::KODE_TKA
+            || $ujianCbt?->jadwalUjianCbt()->whereRelation('kegiatanUjianCbt.jenisUjianCbt', 'kode', JenisUjianCbt::KODE_TKA)->exists();
+        if ($tka && $kelasPeserta->filter()->isNotEmpty()) {
+            throw ValidationException::withMessages(['kelas_peserta' => UjianCbt::HASIL_TKA_MANDIRI]);
+        }
         $mataPelajaran = MataPelajaran::find($data['mata_pelajaran_id']);
 
         if (
@@ -300,7 +305,7 @@ class UjianCbtController extends Controller
                 ]);
             }
 
-            if ($jenisUjian?->dapat_diterapkan_ke_nilai && ! $komponenNilaiId) {
+            if (! $tka && $jenisUjian?->dapat_diterapkan_ke_nilai && ! $komponenNilaiId) {
                 throw ValidationException::withMessages([
                     'kelas_peserta' => 'Pilih komponen nilai tujuan untuk setiap kelas peserta karena jenis ujian ini diterapkan ke nilai.',
                 ]);
@@ -331,12 +336,14 @@ class UjianCbtController extends Controller
 
     private function sinkronkanKelasPeserta(UjianCbt $ujianCbt, array $kelasPeserta): void
     {
-        $ujianCbt->kelasUjianCbt()->whereNotIn('kelas_id', array_keys($kelasPeserta))->delete();
+        $tka = $ujianCbt->merupakanTka();
+        $ujianCbt->kelasUjianCbt()->whereNotIn('kelas_id', array_keys($kelasPeserta))
+            ->when($tka, fn ($query) => $query->whereNull('komponen_nilai_id'))->delete();
 
         foreach ($kelasPeserta as $kelasId => $komponenNilaiId) {
             $ujianCbt->kelasUjianCbt()->updateOrCreate(
                 ['kelas_id' => $kelasId],
-                ['komponen_nilai_id' => $komponenNilaiId],
+                $tka ? [] : ['komponen_nilai_id' => $komponenNilaiId],
             );
         }
     }

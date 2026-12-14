@@ -554,7 +554,9 @@
                                 @if ($item['susulan'] && $peserta->status_susulan !== 'dibatalkan')
                                     <div class="student-exam-retake-note">
                                         <strong>Menggunakan paket ujian utama</strong>
-                                        Nilai susulan akan masuk ke komponen nilai ujian yang sama.
+                                        @unless ($ujian?->merupakanTka())
+                                            Nilai susulan akan masuk ke komponen nilai ujian yang sama.
+                                        @endunless
                                     </div>
                                 @endif
 

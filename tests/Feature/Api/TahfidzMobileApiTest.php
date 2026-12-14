@@ -271,10 +271,12 @@ class TahfidzMobileApiTest extends TestCase
         $d = $this->data();
         $p = $this->meeting($d);
         $this->postJson($p.'/setoran', $this->deposit($d, 114))->assertOk();
+        $this->postJson($p.'/setoran', [...$this->deposit($d, 114), 'nilai' => '75'])->assertOk();
         $path = '/api/v1/tahfidz/'.$d['group']->id.'/anggota/'.$d['anggota']->id;
         $this->login($d['koordinator'])->postJson('/api/v1/tahfidz/target-rapor', ['tahun_pelajaran_id' => $d['tahun']->id, 'tingkat' => 7,
             'target' => 1, 'mode' => 'tetap', 'surah' => [114], 'tanggal_rapor' => '2026-11-05', 'batas_cukup' => 70, 'batas_baik' => 80, 'batas_sangat_baik' => 90])->assertOk();
-        $detail = $this->getJson($path)->assertOk()->assertJsonPath('data.rapor.rata', '88,50')->json('data');
+        $detail = $this->getJson($path)->assertOk()->assertJsonPath('data.riwayat.0.nilai', '75')
+            ->assertJsonPath('data.rapor.rata', '88,50')->json('data');
         $this->getJson('/api/v1/tahfidz/'.$d['group']->id.'/rapor')->assertOk()->assertJsonCount(1, 'data.rapor')->assertJsonPath('data.rapor.0.rata', '88,50');
         $this->assertDatabaseCount('publikasi_rapor_tahfidz', 0);
         $this->postJson($path.'/rapor/publikasi', ['bagikan' => true, 'sidik' => str_repeat('0', 64)])->assertUnprocessable();

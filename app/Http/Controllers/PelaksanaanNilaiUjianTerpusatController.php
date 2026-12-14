@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\BuktiRuangUjianCbt;
 use App\Models\JadwalUjianCbt;
 use App\Models\JawabanPesertaUjianCbt;
+use App\Models\JenisUjianCbt;
 use App\Models\KegiatanUjianCbt;
 use App\Models\Pegawai;
 use App\Models\PengawasRuangUjianTerpusat;
@@ -14,6 +15,7 @@ use App\Models\RiwayatPembukaanSusulanCbt;
 use App\Models\RiwayatPergantianPengawasUjian;
 use App\Models\RuangKegiatanUjianCbt;
 use App\Models\RuangUjianCbt;
+use App\Models\UjianCbt;
 use App\Services\Cbt\BukaSusulanPesertaCbtService;
 use App\Services\Cbt\FinalisasiHasilUjianTerpusatService;
 use App\Services\Cbt\KoreksiOtomatisCbtService;
@@ -118,9 +120,11 @@ class PelaksanaanNilaiUjianTerpusatController extends Controller
             && $request->user()->memilikiIzin(['cbt.panitia', 'cbt.kelola']);
         $bolehAturSusulan = $bolehAturPengawas;
         $pengganti = app(NilaiPenggantiCbtService::class);
+        $paketTka = UjianCbt::query()->whereKey($jadwal->pluck('ujian_cbt_id')->filter()->all())->tka()->pluck('id')->flip();
 
-        $jadwal->each(function (JadwalUjianCbt $item) use ($kelompokPerTingkat, $request, $aksesPenuh, $bolehAturSusulan, $pengganti) {
+        $jadwal->each(function (JadwalUjianCbt $item) use ($kelompokPerTingkat, $request, $aksesPenuh, $bolehAturSusulan, $pengganti, $paketTka) {
             $paket = $item->ujianCbt;
+            $hasilTka = $paketTka->has($item->ujian_cbt_id);
             $kelompok = $kelompokPerTingkat->get($item->tingkat);
             $item->setRelation('ruangPelaksanaan', $kelompok?->ruangKegiatanUjianCbt ?? collect());
             $item->setRelation('ruangOperasional', $paket
@@ -134,8 +138,9 @@ class PelaksanaanNilaiUjianTerpusatController extends Controller
                     ->keyBy('ruang_kegiatan_ujian_cbt_id')
                 : collect());
             $item->setAttribute('boleh_kelola_nilai', $paket?->dapatDikelolaOleh($request->user()) ?? false);
+            $item->setAttribute('hasil_tka', $hasilTka);
             $item->setAttribute('perlu_koreksi_manual', $paket ? $this->jumlahPerluKoreksiManual($paket->id) : 0);
-            $bolehTetapkanTanpaSusulan = $bolehAturSusulan && $paket && $pengganti->jadwalBerakhir($item, $paket);
+            $bolehTetapkanTanpaSusulan = $bolehAturSusulan && $paket && ! $hasilTka && $pengganti->jadwalBerakhir($item, $paket);
             $item->setRelation('pesertaSusulan', $paket
                 ? $paket->pesertaUjianCbt()
                     ->when($bolehTetapkanTanpaSusulan, fn ($query) => $pengganti->denganBuktiPengerjaan($query)
@@ -200,7 +205,7 @@ class PelaksanaanNilaiUjianTerpusatController extends Controller
                     ))
                     ->values()
                 : collect());
-            $item->setRelation('pesertaBukaSusulan', $paket && $aksesPenuh && $request->user()->memilikiIzin(['cbt.panitia', 'cbt.kelola'])
+            $item->setRelation('pesertaBukaSusulan', $paket && ! $hasilTka && $aksesPenuh && $request->user()->memilikiIzin(['cbt.panitia', 'cbt.kelola'])
                 ? $paket->pesertaUjianCbt()
                     ->with(['anggotaKelas.siswa', 'kelasUjianCbt.kelas', 'nilaiSiswa'])
                     ->where('status', 'selesai')->whereNotNull('nilai_siswa_id')
@@ -220,6 +225,8 @@ class PelaksanaanNilaiUjianTerpusatController extends Controller
         return view('ujian-terpusat.pelaksanaan-nilai.index', [
             'kegiatan' => $kegiatanUjianCbt,
             'jadwal' => $jadwal,
+            'hasilTka' => $kegiatanUjianCbt->jenisUjianCbt?->kode === JenisUjianCbt::KODE_TKA
+                || ($paket->isNotEmpty() && $paket->every(fn (UjianCbt $ujian) => $paketTka->has($ujian->id))),
             'mode' => $mode,
             'tahapAktif' => $mode === 'hasil' ? 10 : 9,
             'bolehAturPengawas' => $bolehAturPengawas,
@@ -235,6 +242,7 @@ class PelaksanaanNilaiUjianTerpusatController extends Controller
                 'selesai' => $paket->sum('peserta_selesai_count'),
                 'belum_mulai' => max(0, $paket->sum('peserta_ujian_cbt_count') - $paket->sum('peserta_sedang_count') - $paket->sum('peserta_selesai_count')),
                 'nilai_diterapkan' => $paket->sum('nilai_diterapkan_count'),
+                'paket_terbit' => $paket->unique('id')->filter(fn (UjianCbt $ujian) => $ujian->tampilkan_hasil && $ujian->hasil_difinalisasi_pada)->count(),
                 'perlu_manual' => $jadwal->sum('perlu_koreksi_manual'),
                 'bukti_ruang' => $ruangOperasional->count(),
                 'bukti_valid' => $ruangOperasional->where('status_bukti', 'valid')->count(),
@@ -457,6 +465,9 @@ class PelaksanaanNilaiUjianTerpusatController extends Controller
         DB::transaction(function () use ($data, $request, $jadwalUjianCbt, $pengganti) {
             $jadwal = JadwalUjianCbt::query()->lockForUpdate()->findOrFail($jadwalUjianCbt->id);
             $paket = $jadwal->ujianCbt()->firstOrFail();
+            if ($paket->merupakanTka()) {
+                throw ValidationException::withMessages(['peserta_tanpa_susulan_id' => UjianCbt::HASIL_TKA_MANDIRI]);
+            }
             $peserta = $pengganti->denganBuktiPengerjaan($paket->pesertaUjianCbt()->getQuery())
                 ->with(['kelasUjianCbt', 'sesiUjianCbt'])->lockForUpdate()->findOrFail($data['peserta_tanpa_susulan_id']);
             if (! $pengganti->jadwalBerakhir($jadwal, $paket) || ! $pengganti->dapatTetapkanTanpaSusulan($peserta)

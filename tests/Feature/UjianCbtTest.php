@@ -99,6 +99,26 @@ class UjianCbtTest extends TestCase
         $this->assertSame('nonaktif', $ujianCbt->fresh()->status);
     }
 
+    public function test_paket_tka_langsung_tidak_dapat_memilih_tujuan_nilai(): void
+    {
+        [$tahun, $mapel, $kelas, $komponen] = $this->buatDataAkademik();
+        $tka = JenisUjianCbt::where('kode', JenisUjianCbt::KODE_TKA)->firstOrFail();
+        $tka->update(['dapat_diterapkan_ke_nilai' => true]);
+        $admin = Pengguna::where('username', 'administrator')->firstOrFail();
+        $data = $this->dataUjian($tka, $tahun, $mapel, $kelas, $komponen);
+        $this->actingAs($admin)->post(route('ujian-cbt.store'), $data)
+            ->assertRedirect()->assertSessionHasErrors('kelas_peserta');
+        $this->assertDatabaseCount('ujian_cbt', 0);
+
+        unset($data['kelas_peserta'][$kelas->id]['komponen_nilai_id']);
+        $this->post(route('ujian-cbt.store'), $data)->assertRedirect()->assertSessionHasNoErrors();
+        $paket = UjianCbt::where('kode', $data['kode'])->firstOrFail();
+        $this->assertDatabaseHas('kelas_ujian_cbt', [
+            'ujian_cbt_id' => $paket->id, 'kelas_id' => $kelas->id, 'komponen_nilai_id' => null,
+        ]);
+        $this->assertDatabaseCount('komponen_nilai', 1);
+    }
+
     public function test_cbt_menolak_komponen_yang_tidak_sesuai_kelas(): void
     {
         [$tahunPelajaran, $mataPelajaran, $kelas, $komponenNilai] = $this->buatDataAkademik();

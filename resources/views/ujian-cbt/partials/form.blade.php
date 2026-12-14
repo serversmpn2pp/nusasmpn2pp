@@ -172,6 +172,7 @@
                                     value="{{ $item->id }}"
                                     data-token="{{ $item->memerlukan_token ? '1' : '0' }}"
                                     data-nilai="{{ $item->dapat_diterapkan_ke_nilai ? '1' : '0' }}"
+                                    data-tka="{{ $item->kode === \App\Models\JenisUjianCbt::KODE_TKA ? '1' : '0' }}"
                                     @selected((string) $nilai('jenis_ujian_cbt_id', $jenisAwal?->id) === (string) $item->id)
                                 >
                                     {{ $item->nama }}
@@ -298,7 +299,7 @@
                             </label>
                         </div>
 
-                        <label for="komponen_nilai_{{ $kelas->id }}">Komponen nilai tujuan</label>
+                        <label for="komponen_nilai_{{ $kelas->id }}" data-cbt-component-label>Komponen nilai tujuan</label>
                         <select id="komponen_nilai_{{ $kelas->id }}" name="kelas_peserta[{{ $kelas->id }}][komponen_nilai_id]" class="select" data-cbt-component>
                             <option value="">Tanpa target nilai</option>
                             @foreach ($daftarKomponenNilai->filter(fn ($komponen) => (int) $komponen->guruMataPelajaran?->kelas_id === (int) $kelas->id) as $komponen)
@@ -339,6 +340,7 @@
             : jenis.dataset.nilai === '1';
 
         const sinkronkan = () => {
+            const tka = jenis.selectedOptions?.[0]?.dataset.tka === '1';
             rows.forEach((row) => {
                 const sesuaiTahun = tahun.value && row.dataset.tahun === tahun.value;
                 const sesuaiTingkat = tingkat.value && row.dataset.tingkat === tingkat.value;
@@ -374,8 +376,10 @@
                     select.value = '';
                 }
 
-                select.required = jenisButuhNilai() && check.checked;
-                select.disabled = ! check.checked;
+                row.querySelector('[data-cbt-component-label]').hidden = tka;
+                select.hidden = tka;
+                select.required = ! tka && jenisButuhNilai() && check.checked;
+                select.disabled = tka || ! check.checked;
 
                 if (jenisButuhNilai() && check.checked && ! punyaPilihan) {
                     select.title = 'Belum ada komponen nilai yang sesuai untuk kelas ini.';

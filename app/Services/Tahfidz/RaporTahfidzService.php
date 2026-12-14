@@ -65,6 +65,7 @@ class RaporTahfidzService
             'kelompok' => $kelompok->nama, 'nis' => $anggota->siswa->nis, 'nisn' => $anggota->siswa->nisn,
             'tahun' => $kelompok->tahunPelajaran->nama, 'pembimbing' => $kelompok->pembimbing->nama_lengkap,
             'tanggal' => $target->tanggal_rapor->toDateString(), 'target' => $target->target, 'mode' => $target->mode,
+            'dasar_nilai' => 'tertinggi',
             'baris' => $capaian['baris']->map(fn ($item) => ['surah' => $item['surah']?->nama,
                 'nilai' => $item['setoran']?->labelNilai()])->values()->all(),
             'sudah' => $capaian['sudah'], 'jumlah' => number_format($capaian['jumlah'], 2, ',', ''),

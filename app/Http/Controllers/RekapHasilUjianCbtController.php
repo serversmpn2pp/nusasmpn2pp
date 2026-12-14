@@ -81,6 +81,7 @@ class RekapHasilUjianCbtController extends Controller
             return view('asesmen-kelas-cbt.hasil', $dataTampilan);
         }
 
+        $dataTampilan['hasilTka'] = $ujianCbt->merupakanTka();
         $dataTampilan['statistikNilai'] = null;
         $jadwal = $ujianCbt->jadwalUjianCbt->whereIn('status', ['siap', 'selesai']);
         $now = now();

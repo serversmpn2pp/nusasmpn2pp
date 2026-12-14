@@ -140,7 +140,7 @@
 
     <div class="page-header">
         <div>
-            <p class="eyebrow">CBT</p>
+            <p class="eyebrow">{{ $hasilTka ? 'Tes Kemampuan Akademik' : 'CBT' }}</p>
             <h1 class="page-title">Rekap hasil CBT</h1>
         </div>
 
@@ -186,7 +186,7 @@
                         </form>
                     @endif
                 @endif
-                @if (! $finalisasiHasil || in_array($finalisasiHasil['status'], ['final', 'dipublikasikan'], true))
+                @if (! $hasilTka && (! $finalisasiHasil || in_array($finalisasiHasil['status'], ['final', 'dipublikasikan'], true)))
                     <form action="{{ route('ujian-cbt.terapkan-nilai.store', $ujianCbt) }}" method="POST" onsubmit="return confirm('Terapkan nilai CBT ke nilai siswa? Koreksi otomatis akan dijalankan dahulu, dan peserta yang masih perlu koreksi manual akan dilewati.')">
                         @csrf
                         <button type="submit" class="button button-primary">Terapkan nilai</button>
@@ -479,11 +479,13 @@
                                 <div class="hasil-meta" style="margin-top: 8px;">
                                     <span>Status ujian: {{ $peserta->labelStatus() }}</span>
                                     <span>Presensi: {{ $peserta->labelStatusKehadiranUjian() }}</span>
-                                    @if ($peserta->nilai_diterapkan_pada)
-                                        <span>Nilai diterapkan: {{ $peserta->nilai_diterapkan_pada->format('d-m-Y H:i') }}</span>
-                                    @else
-                                        <span>Nilai belum diterapkan</span>
-                                    @endif
+                                    @unless ($hasilTka)
+                                        @if ($peserta->nilai_diterapkan_pada)
+                                            <span>Nilai diterapkan: {{ $peserta->nilai_diterapkan_pada->format('d-m-Y H:i') }}</span>
+                                        @else
+                                            <span>Nilai belum diterapkan</span>
+                                        @endif
+                                    @endunless
                                 </div>
                             </td>
                             <td>
@@ -523,7 +525,9 @@
                         <div><dt>Presensi</dt><dd>{{ $peserta->labelStatusKehadiranUjian() }}</dd></div>
                         <div><dt>Jawaban</dt><dd>{{ $item['jawaban_tersimpan'] > 0 || $nilaiTersedia ? $item['jawaban_tersimpan'].' / '.$jumlahSoalTampil : 'Belum ada' }}</dd></div>
                         <div><dt>Status ujian</dt><dd>{{ $peserta->labelStatus() }}</dd></div>
-                        <div><dt>Diterapkan</dt><dd>{{ $peserta->nilai_diterapkan_pada ? $peserta->nilai_diterapkan_pada->format('d-m-Y H:i') : 'Belum' }}</dd></div>
+                        @unless ($hasilTka)
+                            <div><dt>Diterapkan</dt><dd>{{ $peserta->nilai_diterapkan_pada ? $peserta->nilai_diterapkan_pada->format('d-m-Y H:i') : 'Belum' }}</dd></div>
+                        @endunless
                     </dl>
                 </article>
             @empty

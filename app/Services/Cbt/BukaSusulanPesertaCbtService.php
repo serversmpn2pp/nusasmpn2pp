@@ -36,6 +36,9 @@ class BukaSusulanPesertaCbtService
             // Urutan kunci juga dipakai penerapan nilai agar nilai lama tidak terpasang kembali.
             $ujian = UjianCbt::query()->lockForUpdate()->findOrFail($jadwal->ujian_cbt_id);
             abort_unless($ujian->ujianTerpusat() && in_array($ujian->status, ['terjadwal', 'berlangsung', 'selesai'], true), 422);
+            if ($ujian->merupakanTka()) {
+                throw ValidationException::withMessages(['susulan' => 'Nilai akademik TKA lama tidak dapat dibatalkan melalui pembukaan susulan.']);
+            }
             $peserta = PesertaUjianCbt::query()->with(['anggotaKelas.siswa', 'kelasUjianCbt.komponenNilai'])
                 ->lockForUpdate()->findOrFail($peserta->id);
             if (! $peserta->dapatDibukaUntukSusulan()) {

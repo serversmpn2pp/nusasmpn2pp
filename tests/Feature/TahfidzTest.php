@@ -19,6 +19,7 @@ use App\Models\TargetRaporTahfidz;
 use App\Models\WisudaTahfidz;
 use App\Services\Notifikasi\IsiPushNotifikasiService;
 use App\Services\Tahfidz\AksesTahfidz;
+use App\Services\Tahfidz\CapaianTahfidzService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
@@ -504,7 +505,7 @@ class TahfidzTest extends TestCase
         $this->actingAs($this->akunPegawai('Pegawai Tanpa Tahfidz'))->get($urlA)->assertForbidden();
     }
 
-    public function test_rapor_mendukung_target_tetap_dan_bebas_dengan_pembagi_tetap(): void
+    public function test_rapor_memakai_nilai_tertinggi_per_surah_dengan_pembagi_tetap(): void
     {
         [$tahun, $siswa] = $this->sekolah();
         $tahun->update(['tanggal_mulai' => '2026-07-01', 'tanggal_selesai' => '2027-06-30']);
@@ -514,10 +515,10 @@ class TahfidzTest extends TestCase
         $this->actingAs($koordinator);
         $this->putAnggota($kelompok, [$siswa[0]->id, $siswa[1]->id])->assertSessionHasNoErrors();
         $anggota = $kelompok->anggota()->orderBy('siswa_id')->get();
-        $awal = $kelompok->pertemuan()->create(['tanggal' => '2026-10-28']);
-        $akhir = $kelompok->pertemuan()->create(['tanggal' => '2026-11-04']);
+        $awal = $kelompok->pertemuan()->create(['tanggal' => '2026-10-28', 'selesai_pada' => now()]);
+        $akhir = $kelompok->pertemuan()->create(['tanggal' => '2026-11-04', 'selesai_pada' => now()]);
         $lewat = $kelompok->pertemuan()->create(['tanggal' => '2026-11-05']);
-        foreach ([[$awal, 112, 99], [$akhir, 112, 80], [$akhir, 113, 90], [$akhir, 114, 100], [$lewat, 111, 100]] as [$sesi, $surah, $nilai]) {
+        foreach ([[$awal, 112, 99], [$akhir, 112, 80], [$akhir, 113, 90], [$akhir, 114, 100], [$lewat, 111, 100], [$lewat, 112, 100]] as [$sesi, $surah, $nilai]) {
             $sesi->setoran()->create(['anggota_tahfidz_id' => $anggota[0]->id, 'nomor_surah' => $surah, 'nilai' => $nilai, 'token_setoran' => (string) Str::uuid()]);
         }
         $pengaturan = ['tahun_pelajaran_id' => $tahun->id, 'tingkat' => 7, 'mode' => 'tetap', 'target' => 4,
@@ -532,18 +533,21 @@ class TahfidzTest extends TestCase
         $this->post($urlSimpan, $pengaturan)->assertSessionHasNoErrors();
         $this->capture('targetrapor', $this->get(route('tahfidz.rapor.pengaturan', ['tahun' => $tahun->id, 'tingkat' => 7]))->assertOk());
         $this->capture('raporcetak', $this->actingAs($guru)->get($urlCetak)->assertOk()
-            ->assertViewHasAll(['jumlah' => 270.0, 'rata' => 67.5, 'sudah' => 3, 'predikat' => 'Cukup'])
-            ->assertSeeText('Belum disetor')->assertSeeText('67,50')->assertSeeText('VII.A'));
+            ->assertViewHasAll(['jumlah' => 289.0, 'rata' => 72.25, 'sudah' => 3, 'predikat' => 'Cukup'])
+            ->assertViewHas('baris', fn ($baris) => $baris->firstWhere('surah.nomor', 112)['setoran']->nilai === '99.00')
+            ->assertSeeText('Belum disetor')->assertSeeText('72,25')->assertSeeText('VII.A'));
 
         $this->actingAs($koordinator)->post($urlSimpan, [...$pengaturan, 'mode' => 'bebas', 'target' => 2])->assertSessionHasNoErrors();
         $this->post($urlSimpan, [...$pengaturan, 'mode' => 'bebas', 'target' => 20, 'tingkat' => 8])->assertSessionHasNoErrors();
         $this->assertSame([], TargetRaporTahfidz::where('tingkat', 7)->sole()->surah);
-        $this->actingAs($guru)->get($urlCetak)->assertOk()->assertViewHasAll(['jumlah' => 190.0, 'rata' => 95.0, 'sudah' => 2, 'predikat' => 'Sangat Baik'])
-            ->assertViewHas('baris', fn ($baris) => $baris->pluck('surah.nomor')->all() === [113, 114]);
+        $this->actingAs($guru)->get($urlCetak)->assertOk()->assertViewHasAll(['jumlah' => 199.0, 'rata' => 99.5, 'sudah' => 2, 'predikat' => 'Sangat Baik'])
+            ->assertViewHas('baris', fn ($baris) => $baris->pluck('surah.nomor')->all() === [112, 114]);
         $this->get(route('tahfidz.rapor.cetak', [$kelompok, $anggota[1]]))->assertOk()->assertViewHasAll(['rata' => null, 'sudah' => 0]);
         $this->actingAs($koordinator)->post($urlSimpan, [...$pengaturan, 'mode' => 'bebas', 'target' => 37])->assertSessionHasNoErrors();
         $this->capture('raporpanjang', $this->get($urlCetak)->assertOk()->assertViewHas('baris', fn ($baris) => $baris->count() === 37));
-        $this->assertDatabaseCount('setoran_tahfidz', 5);
+        $perkembangan = app(CapaianTahfidzService::class)->perkembanganAnak($siswa[0]->id);
+        $this->assertSame('80.00', $perkembangan['baris']->firstWhere('surah.nomor', 112)['terbaru']->nilai);
+        $this->assertDatabaseCount('setoran_tahfidz', 6);
     }
 
     public function test_sertifikat_memerlukan_37_surah_verifikasi_dan_penerbitan_pada_acara(): void
@@ -681,17 +685,23 @@ class TahfidzTest extends TestCase
         $this->post($bagikan, ['bagikan' => 1, 'sidik' => $sidik])->assertSessionHasNoErrors();
         $rapor = PublikasiRaporTahfidz::sole();
         $this->assertSame(1, $rapor->versi);
+        $salinanLama = $rapor->salinan;
+        unset($salinanLama['dasar_nilai']);
+        $rapor->update(['salinan' => $salinanLama]);
         $url = route('tahfidz-anak.rapor', $rapor);
         $this->actingAs($lain)->get($url)->assertNotFound();
-        $this->actingAs($ortu)->get($url)->assertOk()->assertSeeText('40,00')->assertDontSeeText('Tarik publikasi');
+        $this->actingAs($ortu)->get($url)->assertOk()->assertSeeText('40,00')
+            ->assertSeeText('dari nilai terbaru tiap surah.')->assertDontSeeText('Tarik publikasi');
 
         $buat(90);
+        $buat(70);
         $this->get($url)->assertOk()->assertSeeText('40,00')->assertDontSeeText('45,00');
         $this->actingAs($koordinator)->post($bagikan, ['bagikan' => 1, 'sidik' => $sidik])->assertSessionHasErrors('rapor');
         $sidikBaru = $this->get($preview)->assertOk()->viewData('sidik');
         $this->post($bagikan, ['bagikan' => 1, 'sidik' => $sidikBaru])->assertSessionHasNoErrors();
         $this->assertSame(2, $rapor->fresh()->versi);
-        $this->capture('raporanak', $this->actingAs($ortu)->get($url)->assertOk()->assertSeeText('45,00'));
+        $this->capture('raporanak', $this->actingAs($ortu)->get($url)->assertOk()->assertSeeText('45,00')
+            ->assertSeeText('mengambil nilai terbaik tiap surah'));
         $this->actingAs($koordinator)->post($bagikan, ['bagikan' => 0])->assertSessionHasNoErrors();
         $this->actingAs($ortu)->get($url)->assertNotFound();
         $this->assertSame([$ortu->id, $ortu->id], NotifikasiPengguna::where('kunci_unik', 'like', 'tahfidz-rapor:%')->pluck('pengguna_id')->all());
@@ -744,7 +754,7 @@ class TahfidzTest extends TestCase
         $target = ['tahun_pelajaran_id' => $tahun->id, 'tingkat' => 7, 'target' => 10, 'mode' => 'bebas', 'surah' => [], 'tanggal_rapor' => '2026-11-04'];
         TargetRaporTahfidz::create($target);
         $sesi = $kelompok->pertemuan()->create(['tanggal' => '2026-11-04']);
-        foreach ([[$anggota[0], 60], [$anggota[1], 50], [$anggota[0], 80]] as [$item, $nilai]) {
+        foreach ([[$anggota[0], 80], [$anggota[1], 50], [$anggota[0], 60]] as [$item, $nilai]) {
             $sesi->setoran()->create(['anggota_tahfidz_id' => $item->id, 'nomor_surah' => 112, 'nilai' => $nilai, 'token_setoran' => (string) Str::uuid()]);
         }
         $index = route('tahfidz.rapor.index', ['kelompok' => $kelompok->id]);

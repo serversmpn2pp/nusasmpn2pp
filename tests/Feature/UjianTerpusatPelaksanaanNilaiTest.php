@@ -34,8 +34,10 @@ use App\Services\Cbt\KelayakanPenyelesaianUjianCbtService;
 use App\Services\Cbt\KelolaJadwalUjianTerpusat;
 use App\Services\Cbt\KoreksiOtomatisCbtService;
 use App\Services\Cbt\PengacakPenyajianCbt;
+use App\Services\Cbt\SinkronkanKomponenUjianTerpusat;
 use App\Services\Cbt\TerapkanNilaiCbtService;
 use App\Services\Mobile\UjianSayaMobileService;
+use App\Services\Nilai\NilaiPenggantiCbtService;
 use Carbon\Carbon;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
@@ -55,6 +57,101 @@ class UjianTerpusatPelaksanaanNilaiTest extends TestCase
         }
 
         $this->artisan('migrate:fresh');
+    }
+
+    public function test_tka_dapat_dipublikasikan_ke_ujian_saya_tanpa_komponen_nilai(): void
+    {
+        $this->travelTo(Carbon::parse('2026-09-15 10:00:00'));
+        $data = $this->buatFondasi();
+        $tka = JenisUjianCbt::where('kode', JenisUjianCbt::KODE_TKA)->firstOrFail();
+        $this->assertFalse($tka->dapat_diterapkan_ke_nilai);
+        $tka->update(['dapat_diterapkan_ke_nilai' => true]);
+        $data['kegiatan']->update(['jenis_ujian_cbt_id' => $tka->id, 'nama' => 'Tes Kemampuan Akademik Mandiri']);
+        $jadwal = $this->terbitkanPaketUntukSusulan($data, 'SOAL-TKA-MANDIRI');
+        $paket = $jadwal->ujianCbt;
+        $this->assertDatabaseHas('kelas_ujian_cbt', [
+            'ujian_cbt_id' => $paket->id, 'kelas_id' => $data['kelas']->id, 'komponen_nilai_id' => null,
+        ]);
+        $peserta = $paket->pesertaUjianCbt()->get();
+        $this->assertCount(2, $peserta);
+        $soal = $paket->soalUjianCbt()->firstOrFail();
+        foreach ($peserta as $item) {
+            $item->update([
+                'status' => 'selesai', 'status_kehadiran_ujian' => 'hadir', 'cara_selesai' => 'waktu_habis',
+                'waktu_mulai' => '2026-09-15 07:30:00', 'waktu_selesai' => '2026-09-15 09:00:00',
+            ]);
+            $item->jawabanPesertaUjianCbt()->create([
+                'soal_ujian_cbt_id' => $soal->id, 'soal_cbt_id' => $soal->soal_cbt_id,
+                'jawaban' => ['B'], 'skor' => 1, 'benar' => true, 'waktu_dijawab' => '2026-09-15 08:30:00',
+            ]);
+        }
+
+        $this->actingAs($data['admin'])->patch(route('ujian-cbt.hasil.finalisasi', $paket))
+            ->assertRedirect()->assertSessionHasNoErrors();
+        $this->get(route('ujian-terpusat.nilai-hasil.index', $data['kegiatan']))->assertOk()
+            ->assertSeeText('Paket dipublikasikan')->assertDontSeeText('Nilai sudah dimasukkan');
+        $this->get(route('ujian-cbt.hasil.index', $paket))->assertOk()
+            ->assertSeeText('Publikasikan')->assertDontSeeText('Terapkan nilai');
+        $this->postJson(route('ujian-cbt.terapkan-nilai.store', $paket))
+            ->assertUnprocessable()->assertJsonValidationErrors('nilai');
+
+        $riwayat = route('ujian-saya.index', ['tab' => 'riwayat']);
+        $this->actingAs($data['akun_siswa'])->get($riwayat)->assertOk()->assertSeeText('Belum dipublikasikan');
+
+        Sanctum::actingAs($data['admin'], ['mobile']);
+        $parameter = [$data['kegiatan'], $jadwal];
+        $this->getJson(route('api.v1.hasil-ujian-terpusat.show', $data['kegiatan']))->assertOk()
+            ->assertJsonPath('data.dapat_menerapkan_nilai', false)
+            ->assertJsonPath('data.jadwal.0.dapat_menerapkan_nilai', false)
+            ->assertJsonPath('data.finalisasi.dapat_publikasi', true);
+        $this->postJson(route('api.v1.hasil-ujian-terpusat.terapkan-nilai', $parameter))
+            ->assertUnprocessable()->assertJsonValidationErrors('nilai');
+        $this->patchJson(route('api.v1.hasil-ujian-terpusat.publikasi', $parameter))->assertOk();
+
+        $this->actingAs($data['akun_siswa'], 'web')->get($riwayat)->assertOk()
+            ->assertSeeText('Tes Kemampuan Akademik Mandiri')->assertSeeText('100,00');
+        Sanctum::actingAs($data['akun_siswa'], ['mobile']);
+        $pesertaSiswa = $peserta->firstWhere('anggota_kelas_id', $data['anggota']->first()->id);
+        $this->getJson(route('api.v1.ujian-saya.show', $pesertaSiswa))->assertOk()
+            ->assertJsonPath('data.hasil.ditampilkan', true)->assertJsonPath('data.hasil.nilai', 100);
+        $this->assertTrue($paket->fresh()->tampilkan_hasil);
+        $this->assertDatabaseCount('komponen_nilai', 0);
+        $this->assertDatabaseCount('nilai_siswa', 0);
+    }
+
+    public function test_tautan_dan_nilai_tka_lama_dipertahankan_tanpa_bisa_diterapkan_ulang(): void
+    {
+        $this->travelTo(Carbon::parse('2026-09-15 10:00:00'));
+        $data = $this->hasilDiterapkanUntukSusulan();
+        $tautan = $data['paket']->kelasUjianCbt()->firstOrFail();
+        $komponen = $tautan->komponenNilai;
+        $peserta = $data['peserta']->last();
+        $nilai = $peserta->nilaiSiswa;
+        $sebelum = $nilai->getRawOriginal();
+
+        $tka = JenisUjianCbt::where('kode', JenisUjianCbt::KODE_TKA)->firstOrFail();
+        $tka->update(['dapat_diterapkan_ke_nilai' => true]);
+        $data['kegiatan']->update(['jenis_ujian_cbt_id' => $tka->id]);
+        $migrasi = require database_path('migrations/2026_12_12_000001_pisahkan_hasil_tka_dari_komponen_nilai.php');
+        $migrasi->up();
+        $this->assertFalse($tka->fresh()->dapat_diterapkan_ke_nilai);
+
+        // Paket lama bisa masih menyimpan jenis sebelumnya, sementara kegiatannya sudah TKA.
+        $this->assertSame('STS', $data['paket']->jenisUjianCbt->kode);
+        app(SinkronkanKomponenUjianTerpusat::class)->sinkronkan($data['paket'], $data['jadwal']->fresh(), true);
+        $this->assertSame($komponen->id, $tautan->fresh()->komponen_nilai_id);
+        $this->assertTrue($komponen->fresh()->aktif);
+
+        $this->postJson(route('ujian-cbt.terapkan-nilai.store', $data['paket']))
+            ->assertUnprocessable()->assertJsonValidationErrors('nilai');
+        $this->post(route('ujian-terpusat.susulan.buka', [$data['kegiatan'], $data['jadwal']]), [
+            'peserta_buka_id' => $peserta->id, 'alasan' => 'Perlu membuka kembali hasil peserta.', 'konfirmasi' => '1',
+        ])->assertRedirect()->assertSessionHasErrors('susulan');
+        $konteks = app(NilaiPenggantiCbtService::class)->konteks($komponen, $data['anggota']);
+        $this->assertSame(UjianCbt::HASIL_TKA_MANDIRI, $konteks['alasan']);
+        $this->assertSame($sebelum, $nilai->fresh()->getRawOriginal());
+        $this->assertSame($nilai->id, $peserta->fresh()->nilai_siswa_id);
+        $this->assertDatabaseCount('nilai_siswa', 2);
     }
 
     public function test_sas_sisa_kosong_tidak_aktif_sampai_dipakai_kembali_paket_baru(): void

@@ -22,7 +22,15 @@
             </tbody>
         </table>
         @if ($loop->last)
-            <p class="tf-print-note"><strong>{{ $dokumen['sudah'] }}/{{ $dokumen['target'] }} surah target disetor.</strong> Rata-rata = jumlah nilai {{ $dokumen['jumlah'] }} dibagi {{ $dokumen['target'] }}. {{ $dokumen['mode'] === 'bebas' ? 'Mode bebas memakai nilai tertinggi sejumlah target dari nilai terbaru tiap surah.' : 'Nilai menggunakan setoran terbaru untuk setiap surah yang ditetapkan.' }}</p>
+            <p class="tf-print-note">
+                <strong>{{ $dokumen['sudah'] }}/{{ $dokumen['target'] }} surah target disetor.</strong>
+                Rata-rata = jumlah nilai {{ $dokumen['jumlah'] }} dibagi {{ $dokumen['target'] }}.
+                @if (($dokumen['dasar_nilai'] ?? 'terbaru') === 'tertinggi')
+                    {{ $dokumen['mode'] === 'bebas' ? 'Mode bebas mengambil nilai terbaik tiap surah, lalu memilih yang tertinggi hingga jumlah target.' : 'Rapor menggunakan nilai tertinggi untuk setiap surah target.' }}
+                @else
+                    {{ $dokumen['mode'] === 'bebas' ? 'Mode bebas memakai nilai tertinggi sejumlah target dari nilai terbaru tiap surah.' : 'Nilai menggunakan setoran terbaru untuk setiap surah yang ditetapkan.' }}
+                @endif
+            </p>
             <div class="tf-print-signatures">
                 <div><p>Orang tua / wali</p><div class="tf-sign-space"></div><strong>....................................</strong></div>
                 <div><p>Padang Panjang, {{ \Illuminate\Support\Carbon::parse($dokumen['tanggal'])->locale('id')->translatedFormat('j F Y') }}</p><p>Guru pembimbing</p><div class="tf-sign-space"></div><strong>{{ $dokumen['pembimbing'] }}</strong></div>

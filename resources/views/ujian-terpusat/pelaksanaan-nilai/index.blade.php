@@ -143,7 +143,7 @@
         $halamanHasil = $mode === 'hasil';
         $judulHalaman = $halamanHasil ? 'Nilai & hasil ujian' : 'Pelaksanaan ujian';
         $subjudulHalaman = $halamanHasil
-            ? 'Periksa jawaban, selesaikan koreksi manual, dan masukkan nilai final ke nilai siswa.'
+            ? ($hasilTka ? \App\Models\UjianCbt::HASIL_TKA_MANDIRI : 'Periksa jawaban, selesaikan koreksi manual, dan masukkan nilai final ke nilai siswa.')
             : 'Atur pengawas, lihat token, dan pantau peserta selama ujian berlangsung.';
     @endphp
 
@@ -174,7 +174,11 @@
         @if ($halamanHasil)
             <div class="panel stat active"><p class="stat-label">Selesai mengerjakan</p><p class="stat-value">{{ $ringkasan['selesai'] }}</p></div>
             <div class="panel stat warning"><p class="stat-label">Perlu koreksi manual</p><p class="stat-value">{{ $ringkasan['perlu_manual'] }}</p></div>
-            <div class="panel stat"><p class="stat-label">Nilai sudah dimasukkan</p><p class="stat-value">{{ $ringkasan['nilai_diterapkan'] }}</p></div>
+            @if ($hasilTka)
+                <div class="panel stat"><p class="stat-label">Paket dipublikasikan</p><p class="stat-value">{{ $ringkasan['paket_terbit'] }}</p></div>
+            @else
+                <div class="panel stat"><p class="stat-label">Nilai sudah dimasukkan</p><p class="stat-value">{{ $ringkasan['nilai_diterapkan'] }}</p></div>
+            @endif
             <div class="panel stat"><p class="stat-label">Total peserta</p><p class="stat-value">{{ $ringkasan['peserta'] }}</p></div>
         @else
             <div class="panel stat"><p class="stat-label">Belum mulai</p><p class="stat-value">{{ $ringkasan['belum_mulai'] }}</p></div>
@@ -199,7 +203,11 @@
         @if ($halamanHasil)
             <div class="execution-flow-item"><span class="execution-flow-number">1</span><div><strong>Periksa jawaban</strong><span>Jawaban objektif dikoreksi otomatis oleh NUSA.</span></div></div>
             <div class="execution-flow-item"><span class="execution-flow-number">2</span><div><strong>Selesaikan uraian</strong><span>Guru memeriksa jawaban yang memerlukan koreksi manual.</span></div></div>
-            <div class="execution-flow-item"><span class="execution-flow-number">3</span><div><strong>Masukkan nilai</strong><span>Hasil final diterapkan ke komponen nilai siswa.</span></div></div>
+            @if ($hasilTka)
+                <div class="execution-flow-item"><span class="execution-flow-number">3</span><div><strong>Publikasikan hasil</strong><span>Hasil final ditampilkan di Ujian Saya.</span></div></div>
+            @else
+                <div class="execution-flow-item"><span class="execution-flow-number">3</span><div><strong>Masukkan nilai</strong><span>Hasil final diterapkan ke komponen nilai siswa.</span></div></div>
+            @endif
         @else
             <div class="execution-flow-item"><span class="execution-flow-number">1</span><div><strong>Siapkan ruang</strong><span>Tentukan pengawas dan pastikan ruang ujian siap.</span></div></div>
             <div class="execution-flow-item"><span class="execution-flow-number">2</span><div><strong>Bagikan token</strong><span>Token ditampilkan kepada peserta saat ujian dibuka.</span></div></div>
@@ -292,7 +300,11 @@
                         @if ($halamanHasil)
                             <div class="execution-stat is-complete"><strong>{{ $paket?->peserta_selesai_count ?? 0 }}</strong><span>Selesai</span></div>
                             <div class="execution-stat is-review"><strong>{{ $item->perlu_koreksi_manual }}</strong><span>Perlu koreksi</span></div>
-                            <div class="execution-stat is-score"><strong>{{ $paket?->nilai_diterapkan_count ?? 0 }}</strong><span>Nilai masuk</span></div>
+                            @if ($hasilTka || $item->hasil_tka)
+                                <div class="execution-stat is-score"><strong>{{ $paket?->hasil_difinalisasi_pada ? ($paket->tampilkan_hasil ? 'Terbit' : 'Final') : 'Draf' }}</strong><span>Hasil CBT</span></div>
+                            @else
+                                <div class="execution-stat is-score"><strong>{{ $paket?->nilai_diterapkan_count ?? 0 }}</strong><span>Nilai masuk</span></div>
+                            @endif
                         @else
                             <div class="execution-stat is-pending"><strong>{{ $belumMulai }}</strong><span>Belum mulai</span></div>
                             <div class="execution-stat is-progress"><strong>{{ $paket?->peserta_sedang_count ?? 0 }}</strong><span>Mengerjakan</span></div>
@@ -323,7 +335,7 @@
                             </summary>
                             <div class="retake-shell">
                                 <p class="retake-intro">
-                                    Status Sakit, Izin, atau Alfa tetap tersimpan sebagai riwayat ujian utama. Panitia dapat memilih siswa yang diizinkan mengikuti susulan. Paket soal dan komponen nilainya tetap sama.
+                                    Status Sakit, Izin, atau Alfa tetap tersimpan sebagai riwayat ujian utama. Panitia dapat memilih siswa yang diizinkan mengikuti susulan dengan paket soal yang sama.
                                 </p>
 
                                 @if ($bolehAturSusulan && $calonBukaSusulan->isNotEmpty())

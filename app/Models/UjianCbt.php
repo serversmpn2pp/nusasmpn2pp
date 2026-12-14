@@ -11,6 +11,8 @@ class UjianCbt extends Model
 {
     protected $table = 'ujian_cbt';
 
+    public const HASIL_TKA_MANDIRI = 'Hasil TKA berdiri sendiri dan tidak diterapkan ke komponen nilai atau rapor.';
+
     public const DAFTAR_STATUS = [
         'draft' => 'Draft',
         'terjadwal' => 'Terjadwal',
@@ -128,6 +130,18 @@ class UjianCbt extends Model
     public function jadwalUjianCbt(): HasMany
     {
         return $this->hasMany(JadwalUjianCbt::class);
+    }
+
+    public function scopeTka(Builder $query): Builder
+    {
+        return $query->where(fn (Builder $query) => $query
+            ->whereRelation('jenisUjianCbt', 'kode', JenisUjianCbt::KODE_TKA)
+            ->orWhereRelation('jadwalUjianCbt.kegiatanUjianCbt.jenisUjianCbt', 'kode', JenisUjianCbt::KODE_TKA));
+    }
+
+    public function merupakanTka(): bool
+    {
+        return static::query()->whereKey($this->getKey())->tka()->exists();
     }
 
     public function scopeDenganRingkasanHapusJadwal(Builder $query): Builder

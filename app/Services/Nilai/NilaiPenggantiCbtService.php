@@ -40,6 +40,9 @@ class NilaiPenggantiCbtService
             ? $komponen->kelasUjianCbt()->with('ujianCbt')->orderBy('id')->get()
             : $komponen->loadMissing('kelasUjianCbt.ujianCbt')->kelasUjianCbt;
         $terkunci = fn (string $alasan) => ['alasan' => $alasan, 'per_siswa' => collect()];
+        if ($tautan->isNotEmpty() && UjianCbt::query()->whereKey($tautan->pluck('ujian_cbt_id')->all())->tka()->exists()) {
+            return $terkunci(UjianCbt::HASIL_TKA_MANDIRI);
+        }
         if (! $tautan->contains(fn ($item) => $item->ujianCbt?->alur === 'terpusat')) {
             if ($komponen->dikelola_cbt_terpusat) {
                 return $terkunci(KomponenNilai::CBT_BELUM_TERTAUT);

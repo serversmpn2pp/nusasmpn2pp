@@ -4,6 +4,7 @@ namespace App\Services\Cbt;
 
 use App\Models\GuruMataPelajaran;
 use App\Models\JadwalUjianCbt;
+use App\Models\JenisUjianCbt;
 use App\Models\KomponenNilai;
 use App\Models\UjianCbt;
 use Illuminate\Database\Eloquent\Builder;
@@ -15,14 +16,16 @@ class SinkronkanKomponenUjianTerpusat
         $jadwal->loadMissing('kelas', 'kegiatanUjianCbt.jenisUjianCbt');
         $kegiatan = $jadwal->kegiatanUjianCbt;
         $jenis = $kegiatan->jenisUjianCbt;
-        $buatKomponen = $paketSiap && $jenis?->dapat_diterapkan_ke_nilai;
+        $tka = $jenis?->kode === JenisUjianCbt::KODE_TKA || $paket->merupakanTka();
+        $buatKomponen = $paketSiap && ! $tka && $jenis?->dapat_diterapkan_ke_nilai;
         $jenisKomponen = match ($jenis?->kode) {
             'STS' => 'sts',
             'SAS', 'SAJ' => 'sas_saj',
             default => 'sumatif',
         };
 
-        $paket->kelasUjianCbt()->whereNotIn('kelas_id', $jadwal->kelas->modelKeys())->delete();
+        $paket->kelasUjianCbt()->whereNotIn('kelas_id', $jadwal->kelas->modelKeys())
+            ->when($tka, fn ($query) => $query->whereNull('komponen_nilai_id'))->delete();
         foreach ($jadwal->kelas->sortBy('id') as $kelas) {
             $komponenId = null;
             if ($buatKomponen) {
@@ -53,7 +56,8 @@ class SinkronkanKomponenUjianTerpusat
                 }
             }
 
-            $paket->kelasUjianCbt()->updateOrCreate(['kelas_id' => $kelas->id], $paketSiap ? ['komponen_nilai_id' => $komponenId] : []);
+            // TKA baru hanya membutuhkan kelas peserta; tautan nilai TKA lama tetap untuk audit.
+            $paket->kelasUjianCbt()->updateOrCreate(['kelas_id' => $kelas->id], $paketSiap && ! $tka ? ['komponen_nilai_id' => $komponenId] : []);
         }
     }
 }

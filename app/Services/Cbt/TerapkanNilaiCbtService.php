@@ -32,6 +32,9 @@ class TerapkanNilaiCbtService
 
     private function terapkanTerkunci(UjianCbt $ujianCbt, ?int $penggunaId): array
     {
+        if ($ujianCbt->merupakanTka()) {
+            throw ValidationException::withMessages(['nilai' => UjianCbt::HASIL_TKA_MANDIRI]);
+        }
         if ($ujianCbt->jenisUjianCbt?->kode === 'SIMULASI_CBT') {
             throw ValidationException::withMessages(['nilai' => 'Hasil Simulasi CBT hanya untuk latihan dan tidak masuk nilai akademik.']);
         }

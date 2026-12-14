@@ -22,21 +22,21 @@ class CapaianTahfidzService
 
     public function raporBanyak(array $siswaIds, TargetRaporTahfidz $target): array
     {
-        $terbaru = $this->terbaru($this->setoranTahun($target->tahun_pelajaran_id, $siswaIds)
-            ->whereDate('pertemuan.tanggal', '<=', $target->tanggal_rapor->toDateString()))->groupBy('siswa_id');
+        $terbaik = $this->setoranPerSurah($this->setoranTahun($target->tahun_pelajaran_id, $siswaIds)
+            ->whereDate('pertemuan.tanggal', '<=', $target->tanggal_rapor->toDateString()), utamakanNilai: true)->groupBy('siswa_id');
         $surah = SurahTahfidz::orderBy('nomor')->get()->keyBy('nomor');
 
         return collect($siswaIds)->mapWithKeys(fn (int $id) => [$id => $this->hitungRapor(
-            $terbaru->get($id, collect())->keyBy('nomor_surah'), $surah, $target,
+            $terbaik->get($id, collect())->keyBy('nomor_surah'), $surah, $target,
         )])->all();
     }
 
-    private function hitungRapor(Collection $terbaru, Collection $surah, TargetRaporTahfidz $target): array
+    private function hitungRapor(Collection $terbaik, Collection $surah, TargetRaporTahfidz $target): array
     {
         $nomor = $target->mode === 'tetap' ? collect($target->surah)->sort()->values()
-            : $terbaru->sort(fn ($a, $b) => (float) $b->nilai <=> (float) $a->nilai ?: $a->nomor_surah <=> $b->nomor_surah)
+            : $terbaik->sort(fn ($a, $b) => (float) $b->nilai <=> (float) $a->nilai ?: $a->nomor_surah <=> $b->nomor_surah)
                 ->take($target->target)->keys()->sort()->values();
-        $baris = $nomor->map(fn ($id) => ['surah' => $surah->get($id), 'setoran' => $terbaru->get($id)]);
+        $baris = $nomor->map(fn ($id) => ['surah' => $surah->get($id), 'setoran' => $terbaik->get($id)]);
         $sudah = $baris->filter(fn ($item) => $item['setoran'] !== null)->count();
         $jumlah = round((float) $baris->sum(fn ($item) => $item['setoran']?->nilai ?? 0), 2);
         $rata = $sudah ? round($jumlah / $target->target, 2) : null;
@@ -51,7 +51,7 @@ class CapaianTahfidzService
     public function perkembanganAnak(int $siswaId): array
     {
         $setoran = $this->setoran()->where('anggota.siswa_id', $siswaId)->whereNotNull('pertemuan.selesai_pada');
-        $terbaru = $this->terbaru(clone $setoran)->keyBy('nomor_surah');
+        $terbaru = $this->setoranPerSurah(clone $setoran)->keyBy('nomor_surah');
         $surah = SurahTahfidz::orderBy('nomor')->get();
         $baris = $surah->map(fn (SurahTahfidz $item) => ['surah' => $item, 'terbaru' => $terbaru->get($item->nomor)]);
 
@@ -67,10 +67,11 @@ class CapaianTahfidzService
             ->whereIn('anggota.siswa_id', $siswaIds);
     }
 
-    private function terbaru(Builder $setoran): Collection
+    private function setoranPerSurah(Builder $setoran, bool $utamakanNilai = false): Collection
     {
+        $urutan = ($utamakanNilai ? 'setoran_tahfidz.nilai DESC, ' : '').'pertemuan.tanggal DESC, setoran_tahfidz.id DESC';
         $urut = $setoran->select('setoran_tahfidz.id', 'setoran_tahfidz.nomor_surah', 'setoran_tahfidz.nilai', 'anggota.siswa_id', 'pertemuan.tanggal as tanggal_setoran')
-            ->selectRaw('ROW_NUMBER() OVER (PARTITION BY anggota.siswa_id, nomor_surah ORDER BY pertemuan.tanggal DESC, setoran_tahfidz.id DESC) AS urutan');
+            ->selectRaw("ROW_NUMBER() OVER (PARTITION BY anggota.siswa_id, nomor_surah ORDER BY {$urutan}) AS urutan");
 
         return SetoranTahfidz::query()->fromSub($urut, 'setoran_terurut')->where('urutan', 1)->get();
     }
