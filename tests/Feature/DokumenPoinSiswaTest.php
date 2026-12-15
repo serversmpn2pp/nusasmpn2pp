@@ -23,6 +23,8 @@ use App\Models\TahunPelajaran;
 use App\Models\TransaksiPoinSiswa;
 use App\Services\Pembinaan\DokumenRekapPoinService;
 use Carbon\Carbon;
+use DOMDocument;
+use DOMXPath;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -389,6 +391,18 @@ class DokumenPoinSiswaTest extends TestCase
         $this->assertStringContainsString('Menjadi petugas upacara', $html);
         $this->assertStringContainsString('Koreksi poin resmi', $html);
         $this->assertStringContainsString('Tidak ada poin tercatat pada periode ini.', $html);
+        $dom = new DOMDocument;
+        $dom->loadHTML($html, LIBXML_NOERROR | LIBXML_NOWARNING);
+        $xpath = new DOMXPath($dom);
+        $bagianSiswa = $xpath->query('/html/body/section');
+        $this->assertCount(3, $bagianSiswa);
+        foreach ($bagianSiswa as $bagian) {
+            $this->assertCount(1, $xpath->query('.//table[@class="ajakan-nusa"]', $bagian));
+            $ajakan = $xpath->query('./table[@class="pengesahan"]//table[@class="tanda-tangan"]/following-sibling::table[@class="ajakan-nusa"]', $bagian);
+            $this->assertCount(1, $ajakan);
+            $this->assertStringContainsString('NUSA SMPN 2 Padang Panjang di Google Play Store.', $ajakan->item(0)->textContent);
+            $this->assertSame('logo-nusa-cetak.jpg', $xpath->evaluate('string(.//img/@src)', $ajakan->item(0)));
+        }
         foreach (['PKEL-DRAF', 'Butir dari laporan yang dibatalkan', 'Kronologi untuk dokumen poin siswa', 'Catatan transaksi internal', 'Rincian internal kegiatan pengurangan'] as $privat) {
             $this->assertStringNotContainsString($privat, $html);
         }
@@ -429,19 +443,25 @@ class DokumenPoinSiswaTest extends TestCase
         [$tahun, $kelas, $siswa, $waliKelas] = $this->buatSiswaLengkap();
         $siswa->update(['nama_lengkap' => 'Alya Maharani Putri']);
         $kelas->anggotaKelas()->where('siswa_id', $siswa->id)->update(['nomor_absen' => 1]);
-        $this->tambahSiswaKelas($kelas, 'Bima Pratama', 2);
+        $bima = $this->tambahSiswaKelas($kelas, 'Bima Pratama', 2);
+        $this->tambahSiswaKelas($kelas, 'Citra Nadhira', 3);
         [$bk] = $this->buatAkunPeran('Rina Mayang, S.Pd.', '198001012010011001', 'bk');
         $this->buatAkunPeran('Surya Putra, M.Pd.', '197701012003011002', 'wakil_pimpinan_kesiswaan');
         $this->tetapkanBk($kelas, $bk);
 
-        $resmi = $this->buatLaporan($tahun, $kelas, $siswa, 'PKEL-PDF', 'disahkan', 2);
-        $resmi->update(['tanggal_kejadian' => '2026-08-01']);
-        $resmi->butirPelanggaranLaporan()->create([
-            'jenis_pelanggaran_siswa_id' => JenisPelanggaranSiswa::firstOrFail()->id,
-            'kode_pelanggaran' => 'PKEL', 'nama_pelanggaran' => 'Datang setelah bel masuk sekolah', 'tingkat' => 'ringan', 'poin' => 2,
-        ]);
-        for ($i = 1; $i <= 26; $i++) {
-            $this->buatTransaksiKelas($kelas, $siswa, 'panjang-'.$i, 2, sprintf('2026-08-%02d 10:00:00', $i), ['laporan_pembinaan_siswa_id' => $resmi->id]);
+        $jenisPelanggaranId = JenisPelanggaranSiswa::firstOrFail()->id;
+        foreach ([[$siswa, 26], [$bima, 14]] as [$murid, $jumlahTransaksi]) {
+            $resmi = $this->buatLaporan($tahun, $kelas, $murid, 'PKEL-PDF-'.$murid->id, 'disahkan', 2);
+            $resmi->update(['tanggal_kejadian' => '2026-08-01']);
+            $resmi->butirPelanggaranLaporan()->create([
+                'jenis_pelanggaran_siswa_id' => $jenisPelanggaranId,
+                'kode_pelanggaran' => 'PKEL', 'nama_pelanggaran' => 'Datang setelah bel masuk sekolah', 'tingkat' => 'ringan', 'poin' => 2,
+            ]);
+            for ($i = 1; $i <= $jumlahTransaksi; $i++) {
+                $this->buatTransaksiKelas($kelas, $murid, 'panjang-'.$murid->id.'-'.$i, 2, sprintf('2026-08-%02d 10:00:00', $i), [
+                    'laporan_pembinaan_siswa_id' => $resmi->id,
+                ]);
+            }
         }
 
         $response = $this->actingAs($waliKelas->pengguna)->get(route('dokumen-poin-siswa.cetak-kelas', [
@@ -451,7 +471,7 @@ class DokumenPoinSiswaTest extends TestCase
         $this->assertStringContainsString('no-store', $response->headers->get('Cache-Control'));
         $pdf = $response->getContent();
         $this->assertStringStartsWith('%PDF-', $pdf);
-        $this->assertGreaterThanOrEqual(3, preg_match_all('~/Type\s*/Page\b~', $pdf));
+        $this->assertGreaterThanOrEqual(6, preg_match_all('~/Type\s*/Page\b~', $pdf));
 
         if (getenv('NUSA_CHECK_PDF_POIN')) {
             file_put_contents(storage_path('framework/testing/nusa-rekap-poin-contoh.pdf'), $pdf);

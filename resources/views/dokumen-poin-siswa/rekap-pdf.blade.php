@@ -62,6 +62,13 @@
         .jabatan { color: #184266; }
         .ruang-tanda-tangan { height: 34pt; border-bottom: 0.5pt solid #a0b3c0; margin-bottom: 4pt; }
         .nip { font-size: 8pt; color: #4d5f6c; }
+        .ajakan-nusa { margin-top: 12pt; border-left: 2pt solid #155b54; background: #edf3f7; }
+        .ajakan-nusa td { padding: 6pt 8pt; vertical-align: middle; }
+        .ajakan-nusa .logo-nusa { width: 11%; text-align: center; }
+        .ajakan-nusa .logo-nusa img { width: 30pt; height: 30pt; }
+        .ajakan-nusa .isi-ajakan { border-left: 0.5pt solid #c4d5e0; }
+        .ajakan-nusa h2 { font-size: 10pt; margin-bottom: 2pt; }
+        .ajakan-nusa p { font-size: 8.5pt; }
     </style>
 </head>
 <body>
@@ -169,6 +176,17 @@
                                     @endif
                                 </td>
                             @endforeach
+                        </tr>
+                    </table>
+                    {{-- Keep the invitation in the same row as the signatures so it cannot occupy a page of its own. --}}
+                    <table class="ajakan-nusa" role="presentation">
+                        <tr>
+                            <td class="logo-nusa"><img src="logo-nusa-cetak.jpg" alt="Logo NUSA"></td>
+                            <td class="isi-ajakan">
+                                <h2>Pantau perkembangan anak di NUSA</h2>
+                                <p>Unduh <strong>NUSA SMPN 2 Padang Panjang</strong> di Google Play Store.</p>
+                                <p class="meta">Masuk dengan akun orang tua untuk melihat rincian presensi dan poin anak.</p>
+                            </td>
                         </tr>
                     </table>
                 </td></tr>
