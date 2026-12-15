@@ -1579,6 +1579,9 @@ Route::middleware(['auth', 'identitas_sesi'])->group(function () {
         Route::get('rekap-poin-siswa/{siswa}/laporan', [DokumenPoinSiswaController::class, 'laporan'])
             ->middleware('izin:poin_siswa.lihat')
             ->name('dokumen-poin-siswa.laporan');
+        Route::get('rekap-poin-siswa/{siswa}/laporan.pdf', [DokumenPoinSiswaController::class, 'cetakSiswa'])
+            ->middleware('izin:poin_siswa.lihat')
+            ->name('dokumen-poin-siswa.cetak-siswa');
         Route::get('rekap-poin-siswa/{siswa}/surat', [DokumenPoinSiswaController::class, 'surat'])
             ->middleware('izin:poin_siswa.lihat')
             ->name('dokumen-poin-siswa.surat');

@@ -4,17 +4,20 @@ namespace App\Services\Pembinaan;
 
 use App\Models\AnggotaKelas;
 use App\Models\Kelas;
+use App\Models\LaporanPembinaanSiswa;
 use App\Models\Pegawai;
 use App\Models\PenugasanGuruBkTingkat;
+use App\Models\Siswa;
+use App\Models\TahunPelajaran;
 use App\Models\TransaksiPoinSiswa;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
 
-class DokumenPoinKelasService
+class DokumenRekapPoinService
 {
-    public function laporan(Kelas $kelas, CarbonInterface $mulai, CarbonInterface $selesai): Collection
+    public function laporanKelas(Kelas $kelas, CarbonInterface $mulai, CarbonInterface $selesai): Collection
     {
         $anggota = $kelas->anggotaKelas()->where('tahun_pelajaran_id', $kelas->tahun_pelajaran_id)
             ->where('status_keanggotaan', 'aktif')->whereRelation('siswa', 'aktif', true)
@@ -24,47 +27,69 @@ class DokumenPoinKelasService
             return collect();
         }
 
-        $transaksi = TransaksiPoinSiswa::query()->where('tahun_pelajaran_id', $kelas->tahun_pelajaran_id)
-            ->whereIn('siswa_id', $anggota->pluck('siswa_id'));
+        $rekap = $this->rekap($kelas->tahun_pelajaran_id, $anggota->pluck('siswa_id'), $mulai, $selesai);
+
+        return $anggota->map(fn (AnggotaKelas $item) => [
+            'anggota' => $item, 'siswa' => $item->siswa,
+        ] + $rekap[$item->siswa_id]);
+    }
+
+    public function laporanSiswa(Siswa $siswa, TahunPelajaran $tahunPelajaran, CarbonInterface $mulai, CarbonInterface $selesai): array
+    {
+        $anggota = $siswa->anggotaKelas()->with('kelas')
+            ->where('tahun_pelajaran_id', $tahunPelajaran->id)->where('status_keanggotaan', 'aktif')
+            ->orderBy('id')->first();
+        $rekap = $this->rekap($tahunPelajaran->id, collect([$siswa->id]), $mulai, $selesai);
+
+        return ['anggota' => $anggota, 'siswa' => $siswa] + $rekap[$siswa->id];
+    }
+
+    private function rekap(int $tahunId, Collection $siswaIds, CarbonInterface $mulai, CarbonInterface $selesai): Collection
+    {
+        $transaksi = TransaksiPoinSiswa::query()->where('tahun_pelajaran_id', $tahunId)
+            ->whereIn('siswa_id', $siswaIds);
         $saldoAwal = (clone $transaksi)->where('tercatat_pada', '<', $mulai)
             ->selectRaw('siswa_id, SUM(poin) AS saldo')->groupBy('siswa_id')->pluck('saldo', 'siswa_id');
         $riwayat = $transaksi->whereBetween('tercatat_pada', [$mulai, $selesai])->where('poin', '!=', 0)
             ->with([
                 'laporanPembinaanSiswa' => fn ($query) => $query
-                    ->select('id', 'siswa_id', 'tanggal_kejadian')->where('tahun_pelajaran_id', $kelas->tahun_pelajaran_id)
+                    ->select('id', 'siswa_id', 'tanggal_kejadian', 'sumber_laporan', 'jenis_presensi_otomatis',
+                        'menit_terlambat_tercatat', 'absensi_siswa_id')->where('tahun_pelajaran_id', $tahunId)
                     ->where('jenis_laporan', 'pelanggaran')->where('status_verifikasi', 'disahkan')
-                    ->where('status', '!=', 'dibatalkan')->with('butirPelanggaranLaporan:id,laporan_pembinaan_siswa_id,nama_pelanggaran'),
+                    ->where('status', '!=', 'dibatalkan')->with([
+                        'butirPelanggaranLaporan:id,laporan_pembinaan_siswa_id,nama_pelanggaran',
+                        'absensiSiswa:id,sanksi_manual_menit',
+                    ]),
                 'penguranganPoinSiswa' => fn ($query) => $query
-                    ->select('id', 'siswa_id', 'jenis_kegiatan')->where('tahun_pelajaran_id', $kelas->tahun_pelajaran_id)
+                    ->select('id', 'siswa_id', 'jenis_kegiatan')->where('tahun_pelajaran_id', $tahunId)
                     ->where('status', 'disetujui'),
             ])
             ->orderBy('tercatat_pada')->orderBy('id')->get(['siswa_id', 'laporan_pembinaan_siswa_id',
                 'pengurangan_poin_siswa_id', 'jenis', 'poin', 'tercatat_pada'])->groupBy('siswa_id');
 
-        return $anggota->map(function (AnggotaKelas $item) use ($saldoAwal, $riwayat) {
-            $aktivitas = $riwayat->get($item->siswa_id, collect());
-            $awal = (int) $saldoAwal->get($item->siswa_id, 0);
+        return $siswaIds->mapWithKeys(function (int $siswaId) use ($saldoAwal, $riwayat) {
+            $aktivitas = $riwayat->get($siswaId, collect());
+            $awal = (int) $saldoAwal->get($siswaId, 0);
 
-            return [
-                'anggota' => $item,
+            return [$siswaId => [
                 'transaksi' => $aktivitas->map(fn (TransaksiPoinSiswa $poin) => $this->baris($poin)),
                 'saldo_awal' => max(0, $awal),
                 'bertambah' => $aktivitas->where('poin', '>', 0)->sum('poin'),
                 'berkurang' => -$aktivitas->where('poin', '<', 0)->sum('poin'),
                 'saldo_akhir' => max(0, $awal + $aktivitas->sum('poin')),
-            ];
+            ]];
         });
     }
 
-    public function penandatangan(Kelas $kelas, CarbonInterface $tanggal): array
+    public function penandatangan(?Kelas $kelas, CarbonInterface $tanggal): array
     {
-        $waliKelas = $kelas->waliKelas()->where('aktif', true)->first(['id', 'nama_lengkap', 'nip']);
+        $waliKelas = $kelas?->waliKelas()->where('aktif', true)->first(['id', 'nama_lengkap', 'nip']);
         $guruBk = $this->pegawaiDenganPeran('bk')->get();
-        $ditugaskan = PenugasanGuruBkTingkat::query()->where('tahun_pelajaran_id', $kelas->tahun_pelajaran_id)
+        $ditugaskan = $kelas ? PenugasanGuruBkTingkat::query()->where('tahun_pelajaran_id', $kelas->tahun_pelajaran_id)
             ->where('tingkat', $kelas->tingkat)->where('aktif', true)
             ->whereDate('tanggal_mulai', '<=', $tanggal->toDateString())
             ->where(fn (Builder $query) => $query->whereNull('tanggal_selesai')->orWhereDate('tanggal_selesai', '>=', $tanggal->toDateString()))
-            ->pluck('pegawai_id');
+            ->pluck('pegawai_id') : collect();
         $bkTingkat = $guruBk->whereIn('id', $ditugaskan)->values();
 
         return [
@@ -89,6 +114,7 @@ class DokumenPoinKelasService
         $label = 'Penyesuaian poin resmi';
         $rincian = collect();
         $tanggalKejadian = null;
+        $durasi = null;
         $laporan = $transaksi->laporanPembinaanSiswa;
         $pengurangan = $transaksi->penguranganPoinSiswa;
 
@@ -96,6 +122,7 @@ class DokumenPoinKelasService
             $label = 'Pelanggaran disahkan';
             $tanggalKejadian = $laporan->tanggal_kejadian;
             $rincian = $laporan->butirPelanggaranLaporan->pluck('nama_pelanggaran');
+            $durasi = $transaksi->poin > 0 ? $this->durasiTerlambat($laporan) : null;
         } elseif ($transaksi->jenis === 'pengurangan' && $pengurangan && (int) $pengurangan->siswa_id === (int) $transaksi->siswa_id) {
             $label = 'Pengurangan poin disetujui';
             $rincian = collect([$pengurangan->jenis_kegiatan]);
@@ -105,10 +132,25 @@ class DokumenPoinKelasService
 
         return [
             'tanggal' => $transaksi->tercatat_pada,
+            'jenis' => $transaksi->jenis,
             'label' => $label,
             'rincian' => $rincian->map(fn ($teks) => Str::squish(strip_tags((string) $teks)))->filter()->unique()->values(),
             'tanggal_kejadian' => $tanggalKejadian,
+            'durasi_terlambat' => $durasi,
             'poin' => $transaksi->poin,
         ];
+    }
+
+    private function durasiTerlambat(LaporanPembinaanSiswa $laporan): ?int
+    {
+        $jenis = $laporan->jenis_presensi_otomatis;
+        $terlambat = $jenis === 'terlambat' || ($jenis === null && $laporan->berasalDariAbsensi());
+        $menit = (int) $laporan->menit_terlambat_tercatat;
+        if (! $terlambat || $menit <= 0) {
+            return null;
+        }
+
+        // A legacy minimum sanction is not a measured arrival delay.
+        return $menit > (int) $laporan->absensiSiswa?->sanksi_manual_menit ? $menit : null;
     }
 }

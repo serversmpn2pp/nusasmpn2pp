@@ -13,7 +13,8 @@
         .toolbar-actions{display:flex;flex-wrap:wrap;gap:8px}
         .button{background:#fff;border:1px solid var(--line);border-radius:6px;color:var(--primary);cursor:pointer;font:700 13px Arial;padding:9px 13px;text-decoration:none}
         .button-primary{background:var(--primary);border-color:var(--primary);color:#fff}
-        .filter-bar{background:#fff;border-bottom:1px solid var(--line);display:grid;gap:10px;grid-template-columns:repeat(5,minmax(120px,1fr)) auto;padding:12px 22px}
+        .filter-bar{background:#fff;border-bottom:1px solid var(--line);display:grid;gap:10px;grid-template-columns:repeat(6,minmax(0,1fr)) auto;padding:12px 22px}
+        .filter-error{color:#971e27;font-size:13px;margin:10px 22px}
         .field label{color:var(--muted);display:block;font-size:11px;font-weight:700;margin-bottom:5px}
         .input,.select{border:1px solid var(--line);border-radius:5px;font:13px Arial;min-height:36px;padding:7px 9px;width:100%}
         .filter-action{align-self:end}
@@ -53,16 +54,20 @@
 <body>
     <div class="print-toolbar">
         <div>
-            <strong>Laporan poin individual siap dicetak</strong>
-            <p>Satu dokumen hanya memuat data {{ $siswa->nama_lengkap }}.</p>
+            <strong>Laporan poin individual</strong>
+            <p>{{ $siswa->nama_lengkap }}</p>
         </div>
         <div class="toolbar-actions">
             <a class="button" href="{{ route('rekap-poin-siswa.show', ['siswa' => $siswa, 'tahun_pelajaran_id' => $tahunPelajaran->id]) }}">Kembali</a>
-            <button class="button button-primary" type="button" onclick="window.print()">Cetak / Simpan PDF</button>
+            <button class="button button-primary" type="submit" form="filter-laporan-poin"
+                formaction="{{ route('dokumen-poin-siswa.cetak-siswa', $siswa) }}" formtarget="_blank">Cetak / Simpan PDF</button>
         </div>
     </div>
 
-    <form method="GET" class="filter-bar">
+    @if ($errors->any())
+        <p class="filter-error" role="alert">{{ $errors->first() }}</p>
+    @endif
+    <form id="filter-laporan-poin" method="GET" class="filter-bar" rel="noopener">
         <div class="field">
             <label for="tahun_pelajaran_id">Tahun pelajaran</label>
             <select id="tahun_pelajaran_id" name="tahun_pelajaran_id" class="select">
@@ -92,6 +97,10 @@
         <div class="field">
             <label for="tanggal_selesai">Tanggal selesai</label>
             <input id="tanggal_selesai" type="date" name="tanggal_selesai" class="input" value="{{ $tanggalSelesai->format('Y-m-d') }}">
+        </div>
+        <div class="field">
+            <label for="tanggal_pembagian">Tanggal pembagian</label>
+            <input id="tanggal_pembagian" type="date" name="tanggal_pembagian" class="input" value="{{ $tanggalPembagian->toDateString() }}">
         </div>
         <div class="filter-action"><button class="button button-primary">Tampilkan</button></div>
     </form>

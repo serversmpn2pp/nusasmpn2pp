@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\AbsensiSiswa;
 use App\Models\AnggotaKelas;
 use App\Models\AturanSanksiPoin;
 use App\Models\ButirPelanggaranLaporan;
@@ -20,6 +21,8 @@ use App\Models\SanksiPoinSiswa;
 use App\Models\Siswa;
 use App\Models\TahunPelajaran;
 use App\Models\TransaksiPoinSiswa;
+use App\Services\Pembinaan\DokumenRekapPoinService;
+use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -119,7 +122,72 @@ class DokumenPoinSiswaTest extends TestCase
             ->assertSee($waliKelas->nama_lengkap)
             ->assertSee($guruWali->nama_lengkap)
             ->assertSee('Total poin terkini')
+            ->assertSee('Tanggal pembagian')
+            ->assertSee(route('dokumen-poin-siswa.cetak-siswa', $siswa))
             ->assertSee('10');
+    }
+
+    public function test_pdf_individual_hanya_mencantumkan_durasi_keterlambatan_yang_tercatat(): void
+    {
+        [$tahun, $kelas, $siswa, $waliKelas] = $this->buatSiswaLengkap();
+        $siswa->update(['nama_lengkap' => 'Nadia Kirana Putri']);
+        $kelas->anggotaKelas()->where('siswa_id', $siswa->id)->update(['nomor_absen' => 8]);
+        [$bk] = $this->buatAkunPeran('Rini Adelia, S.Pd.', '198001012010011001', 'bk');
+        $this->buatAkunPeran('Hadi Pranata, M.Pd.', '197701012003011002', 'wakil_pimpinan_kesiswaan');
+        $this->tetapkanBk($kelas, $bk);
+        $manual = AbsensiSiswa::create([
+            'tahun_pelajaran_id' => $tahun->id, 'kelas_id' => $kelas->id, 'siswa_id' => $siswa->id,
+            'tanggal' => '2026-11-13', 'sumber' => 'manual', 'jam_masuk' => '06:22:00',
+            'status_kehadiran' => 'hadir', 'status_masuk' => 'terlambat', 'menit_terlambat' => 5,
+            'alasan_hadir_manual' => 'tidak_membawa_kartu', 'sanksi_manual_menit' => 5,
+        ]);
+        $jenisPelanggaranId = JenisPelanggaranSiswa::firstOrFail()->id;
+
+        foreach ([
+            ['2026-09-07', 'Terlambat masuk sekolah', 'terlambat', 4, null, 15],
+            ['2026-10-05', 'Terlambat masuk sekolah', null, 11, null, 15],
+            ['2026-10-19', 'Terlambat tanpa durasi', 'terlambat', null, null, 15],
+            ['2026-11-13', 'Presensi manual: sanksi kartu', 'terlambat', 5, $manual->id, 5],
+            ['2026-11-23', 'Tidak membawa kartu pelajar', LaporanPembinaanSiswa::PRESENSI_TANPA_KARTU, null, null, 5],
+        ] as $i => [$tanggal, $nama, $jenis, $menit, $absensiId, $poin]) {
+            $resmi = $this->buatLaporan($tahun, $kelas, $siswa, 'IND-PDF-'.$i, 'disahkan', $poin);
+            $resmi->update([
+                'tanggal_kejadian' => $tanggal, 'sumber_laporan' => 'absensi_otomatis', 'jenis_presensi_otomatis' => $jenis,
+                'menit_terlambat_tercatat' => $menit, 'absensi_siswa_id' => $absensiId,
+            ]);
+            $resmi->butirPelanggaranLaporan()->create([
+                'jenis_pelanggaran_siswa_id' => $jenisPelanggaranId, 'kode_pelanggaran' => 'IND-PDF',
+                'nama_pelanggaran' => $nama, 'tingkat' => 'ringan', 'poin' => $poin,
+            ]);
+            $this->buatTransaksiKelas($kelas, $siswa, 'ind-pdf-'.$i, $poin, $tanggal.' 08:00:00', [
+                'laporan_pembinaan_siswa_id' => $resmi->id,
+            ]);
+        }
+        $lain = $this->tambahSiswaKelas($kelas, 'Nama Siswa Lain', 9);
+        $this->buatTransaksiKelas($kelas, $lain, 'ind-pdf-lain', 50, '2026-10-10 08:00:00');
+        $rekap = app(DokumenRekapPoinService::class)->laporanSiswa(
+            $siswa, $tahun, Carbon::parse('2026-09-01'), Carbon::parse('2026-12-15')->endOfDay(),
+        );
+        $this->assertSame([4, 11, null, null, null], $rekap['transaksi']->pluck('durasi_terlambat')->all());
+        $this->assertSame(55, $rekap['saldo_akhir']);
+
+        $filter = [
+            'siswa' => $siswa, 'tahun_pelajaran_id' => $tahun->id, 'periode' => 'rentang',
+            'tanggal_mulai' => '2026-09-01', 'tanggal_selesai' => '2026-12-15', 'tanggal_pembagian' => '2026-12-16',
+        ];
+        $response = $this->actingAs($waliKelas->pengguna)->get(route('dokumen-poin-siswa.cetak-siswa', $filter))
+            ->assertOk()->assertHeader('Content-Type', 'application/pdf');
+        $this->assertStringContainsString('rekap-poin-nadia-kirana-putri-2026-09-01-sd-2026-12-15.pdf', $response->headers->get('Content-Disposition'));
+        $this->assertStringContainsString('no-store', $response->headers->get('Cache-Control'));
+        $this->assertStringStartsWith('%PDF-', $response->getContent());
+        $this->assertSame(1, preg_match_all('~/Type\s*/Page\b~', $response->getContent()));
+
+        if (getenv('NUSA_CHECK_PDF_POIN')) {
+            file_put_contents(storage_path('framework/testing/nusa-rekap-poin-individual.pdf'), $response->getContent());
+        }
+
+        $this->getJson(route('dokumen-poin-siswa.cetak-siswa', [...$filter, 'tanggal_pembagian' => 'bukan-tanggal']))
+            ->assertUnprocessable()->assertJsonValidationErrors('tanggal_pembagian');
     }
 
     public function test_dua_jenis_surat_dibuat_dari_data_siswa_dan_jadwal_pemanggilan_wajib(): void
@@ -225,6 +293,16 @@ class DokumenPoinSiswaTest extends TestCase
                 'tahun_pelajaran_id' => $tahun->id,
             ]))->assertOk();
 
+        $this->get(route('dokumen-poin-siswa.cetak-siswa', [
+            'siswa' => $siswaDitugaskan,
+            'tahun_pelajaran_id' => $tahun->id,
+        ]))->assertOk()->assertHeader('Content-Type', 'application/pdf');
+
+        $this->get(route('dokumen-poin-siswa.cetak-siswa', [
+            'siswa' => $siswaLain,
+            'tahun_pelajaran_id' => $tahun->id,
+        ]))->assertForbidden();
+
         $this->get(route('dokumen-poin-siswa.laporan', [
             'siswa' => $siswaLain,
             'tahun_pelajaran_id' => $tahun->id,
@@ -254,6 +332,8 @@ class DokumenPoinSiswaTest extends TestCase
 
         $resmi = $this->buatLaporan($tahun, $kelas, $siswa, 'PKEL-001', 'disahkan', 15);
         $batal = $this->buatLaporan($tahun, $kelas, $siswa, 'PKEL-002', 'dibatalkan', 12);
+        $resmi->update(['jenis_presensi_otomatis' => 'terlambat', 'menit_terlambat_tercatat' => 7]);
+        $batal->update(['jenis_presensi_otomatis' => 'terlambat', 'menit_terlambat_tercatat' => 19]);
         $this->buatLaporan($tahun, $kelas, $siswa, 'PKEL-DRAF', 'pemeriksaan_bk', 98);
         foreach ([[$resmi, 'Terlambat masuk sekolah'], [$batal, 'Butir dari laporan yang dibatalkan']] as [$laporan, $label]) {
             $laporan->butirPelanggaranLaporan()->create([
@@ -296,12 +376,16 @@ class DokumenPoinSiswaTest extends TestCase
         $this->assertSame(17, $rekap['berkurang']);
         $this->assertSame(14, $rekap['saldo_akhir']);
         $this->assertCount(4, $rekap['transaksi']);
+        $this->assertSame([7, null, null, null], $rekap['transaksi']->pluck('durasi_terlambat')->all());
         $this->assertSame(0, $laporan[$saldoNol->id]['saldo_akhir']);
         $this->assertCount(2, $laporan[$saldoNol->id]['transaksi']);
         $this->assertTrue($laporan[$tanpaPoin->id]['transaksi']->isEmpty());
 
-        $html = view('dokumen-poin-siswa.kelas-pdf', $data + ['marginSamping' => 38])->render();
+        $html = view('dokumen-poin-siswa.rekap-pdf', $data + ['marginSamping' => 38])->render();
         $this->assertStringContainsString('Terlambat masuk sekolah', $html);
+        $this->assertStringContainsString('Durasi terlambat: <strong>7 menit</strong>', $html);
+        $this->assertSame(1, substr_count($html, 'Durasi terlambat:'));
+        $this->assertLessThan(strpos($html, 'Ringkasan poin'), strpos($html, 'Rincian poin resmi'));
         $this->assertStringContainsString('Menjadi petugas upacara', $html);
         $this->assertStringContainsString('Koreksi poin resmi', $html);
         $this->assertStringContainsString('Tidak ada poin tercatat pada periode ini.', $html);

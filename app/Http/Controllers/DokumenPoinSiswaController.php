@@ -6,9 +6,9 @@ use App\Models\Pegawai;
 use App\Models\Siswa;
 use App\Models\TahunPelajaran;
 use App\Services\Pembinaan\AksesRekapPoinSiswaService;
-use App\Services\Pembinaan\DokumenPoinKelasService;
 use App\Services\Pembinaan\DokumenPoinSiswaService;
-use App\Support\PenulisPdfRekapPoinKelas;
+use App\Services\Pembinaan\DokumenRekapPoinService;
+use App\Support\PenulisPdfRekapPoinSiswa;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -22,40 +22,40 @@ class DokumenPoinSiswaController extends Controller
     public function __construct(
         private AksesRekapPoinSiswaService $akses,
         private DokumenPoinSiswaService $dokumen,
-        private DokumenPoinKelasService $dokumenKelas,
+        private DokumenRekapPoinService $rekap,
     ) {}
 
-    public function laporan(Request $request, Siswa $siswa)
+    public function laporan(Request $request, Siswa $siswa): Response
     {
-        $data = $request->validate([
-            'tahun_pelajaran_id' => ['nullable', 'integer', 'exists:tahun_pelajaran,id'],
-            'periode' => ['nullable', Rule::in(['semester', 'rentang'])],
-            'semester' => ['nullable', Rule::in(['ganjil', 'genap'])],
-            'tanggal_mulai' => ['nullable', 'date'],
-            'tanggal_selesai' => ['nullable', 'date', 'after_or_equal:tanggal_mulai'],
-        ]);
-        $tahunPelajaran = $this->tahunPelajaran($data['tahun_pelajaran_id'] ?? null);
-        abort_unless($this->akses->bolehLihat($request->user(), $siswa, $tahunPelajaran->id), 403);
+        $data = $this->konteksSiswa($request, $siswa);
 
-        $periode = $data['periode'] ?? 'semester';
-        $semester = $data['semester'] ?? $this->semesterSaatIni();
-        [$tanggalMulai, $tanggalSelesai] = $this->rentangPeriode($data, $periode, $semester, $tahunPelajaran);
-        $labelPeriode = $this->labelPeriode($periode, $semester, $tanggalMulai, $tanggalSelesai);
-
-        return view('dokumen-poin-siswa.laporan', $this->dokumen->laporan(
+        return response()->view('dokumen-poin-siswa.laporan', $this->dokumen->laporan(
             $siswa,
-            $tahunPelajaran,
-            $tanggalMulai,
-            $tanggalSelesai,
-        ) + [
+            $data['tahunPelajaran'],
+            $data['tanggalMulai'],
+            $data['tanggalSelesai'],
+        ) + $data + [
             'daftarTahunPelajaran' => TahunPelajaran::orderByDesc('aktif')->orderByDesc('tanggal_mulai')->get(),
-            'periode' => $periode,
-            'semester' => $semester,
-            'tanggalMulai' => $tanggalMulai,
-            'tanggalSelesai' => $tanggalSelesai,
-            'labelPeriode' => $labelPeriode,
             'tanggalCetak' => now()->locale('id')->translatedFormat('d F Y, H:i'),
-        ]);
+        ])->header('Cache-Control', 'private, no-store');
+    }
+
+    public function cetakSiswa(Request $request, Siswa $siswa, PenulisPdfRekapPoinSiswa $penulis): Response
+    {
+        $data = $this->konteksSiswa($request, $siswa);
+        $item = $this->rekap->laporanSiswa($siswa, $data['tahunPelajaran'], $data['tanggalMulai'], $data['tanggalSelesai']);
+        $kelas = $item['anggota']?->kelas;
+        $pilihan = $this->rekap->penandatangan($kelas, $data['tanggalPembagian']);
+
+        return $this->tanggapanPdf($penulis, $data + [
+            'laporan' => collect([$item]),
+            'kelasDipilih' => $kelas,
+            'penandatangan' => [
+                'wali_kelas' => $pilihan['wali_kelas'],
+                'guru_bk' => $pilihan['guru_bk']->count() === 1 ? $pilihan['guru_bk']->first() : null,
+                'wakil_kesiswaan' => $pilihan['wakil_kesiswaan']->count() === 1 ? $pilihan['wakil_kesiswaan']->first() : null,
+            ],
+        ], $siswa->nama_lengkap);
     }
 
     public function kelas(Request $request): Response
@@ -65,14 +65,19 @@ class DokumenPoinSiswaController extends Controller
             ->header('Cache-Control', 'private, no-store');
     }
 
-    public function cetakKelas(Request $request, PenulisPdfRekapPoinKelas $penulis): Response
+    public function cetakKelas(Request $request, PenulisPdfRekapPoinSiswa $penulis): Response
     {
         $data = $this->konteksKelas($request, wajibKelas: true);
         if ($data['laporan']->isEmpty()) {
             throw ValidationException::withMessages(['kelas_id' => 'Belum ada siswa aktif yang dapat dicetak untuk kelas ini.']);
         }
 
-        $namaBerkas = sprintf('rekap-poin-%s-%s-sd-%s.pdf', str($data['kelasDipilih']->nama)->slug('-'),
+        return $this->tanggapanPdf($penulis, $data, $data['kelasDipilih']->nama);
+    }
+
+    private function tanggapanPdf(PenulisPdfRekapPoinSiswa $penulis, array $data, string $nama): Response
+    {
+        $namaBerkas = sprintf('rekap-poin-%s-%s-sd-%s.pdf', str($nama)->slug('-'),
             $data['tanggalMulai']->format('Y-m-d'), $data['tanggalSelesai']->format('Y-m-d'));
 
         return response($penulis->buat($data), 200, [
@@ -143,6 +148,28 @@ class DokumenPoinSiswaController extends Controller
         return $tahunPelajaran;
     }
 
+    private function konteksSiswa(Request $request, Siswa $siswa): array
+    {
+        $data = $request->validate([
+            'tahun_pelajaran_id' => ['nullable', 'integer', 'exists:tahun_pelajaran,id'],
+            'periode' => ['nullable', Rule::in(['semester', 'rentang'])],
+            'semester' => ['nullable', Rule::in(['ganjil', 'genap'])],
+            'tanggal_mulai' => ['nullable', 'date'],
+            'tanggal_selesai' => ['nullable', 'date', 'after_or_equal:tanggal_mulai'],
+            'tanggal_pembagian' => ['nullable', 'date_format:Y-m-d'],
+        ]);
+        $tahunPelajaran = $this->tahunPelajaran($data['tahun_pelajaran_id'] ?? null);
+        abort_unless($this->akses->bolehLihat($request->user(), $siswa, $tahunPelajaran->id), 403);
+
+        $periode = $data['periode'] ?? 'semester';
+        $semester = $data['semester'] ?? $this->semesterSaatIni();
+        [$tanggalMulai, $tanggalSelesai] = $this->rentangPeriode($data, $periode, $semester, $tahunPelajaran);
+        $labelPeriode = $this->labelPeriode($periode, $semester, $tanggalMulai, $tanggalSelesai);
+        $tanggalPembagian = $this->tanggalPembagian($data);
+
+        return compact('tahunPelajaran', 'periode', 'semester', 'tanggalMulai', 'tanggalSelesai', 'labelPeriode', 'tanggalPembagian');
+    }
+
     private function konteksKelas(Request $request, bool $wajibKelas = false): array
     {
         $data = $request->validate([
@@ -165,19 +192,19 @@ class DokumenPoinSiswaController extends Controller
         $semester = $data['semester'] ?? $this->semesterSaatIni();
         [$tanggalMulai, $tanggalSelesai] = $this->rentangPeriode($data, $periode, $semester, $tahunPelajaran);
         $labelPeriode = $this->labelPeriode($periode, $semester, $tanggalMulai, $tanggalSelesai);
-        $tanggalPembagian = Carbon::parse($data['tanggal_pembagian'] ?? today('Asia/Jakarta')->toDateString(), 'Asia/Jakarta');
+        $tanggalPembagian = $this->tanggalPembagian($data);
         $laporan = collect();
         $pilihan = [];
         $penandatangan = [];
 
         if ($kelasDipilih) {
-            $pilihan = $this->dokumenKelas->penandatangan($kelasDipilih, $tanggalPembagian);
+            $pilihan = $this->rekap->penandatangan($kelasDipilih, $tanggalPembagian);
             $penandatangan = [
                 'wali_kelas' => $pilihan['wali_kelas'],
                 'guru_bk' => $this->pilihPegawai($pilihan['guru_bk'], 'guru_bk_id', $data, $wajibKelas, $pilihan['bk_sesuai_tingkat']),
                 'wakil_kesiswaan' => $this->pilihPegawai($pilihan['wakil_kesiswaan'], 'wakil_kesiswaan_id', $data, $wajibKelas),
             ];
-            $laporan = $this->dokumenKelas->laporan($kelasDipilih, $tanggalMulai, $tanggalSelesai);
+            $laporan = $this->rekap->laporanKelas($kelasDipilih, $tanggalMulai, $tanggalSelesai);
         }
 
         return compact('tahunPelajaran', 'daftarKelas', 'kelasDipilih', 'periode', 'semester', 'tanggalMulai',
@@ -232,6 +259,11 @@ class DokumenPoinSiswaController extends Controller
     private function semesterSaatIni(): string
     {
         return now()->month >= 7 ? 'ganjil' : 'genap';
+    }
+
+    private function tanggalPembagian(array $data): Carbon
+    {
+        return Carbon::parse($data['tanggal_pembagian'] ?? today('Asia/Jakarta')->toDateString(), 'Asia/Jakarta');
     }
 
     private function labelPeriode(string $periode, string $semester, Carbon $mulai, Carbon $selesai): string
