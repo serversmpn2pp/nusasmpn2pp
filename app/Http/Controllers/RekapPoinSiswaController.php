@@ -97,11 +97,14 @@ class RekapPoinSiswaController extends Controller
 
         $daftarTahunPelajaran = TahunPelajaran::orderByDesc('aktif')->orderByDesc('tanggal_mulai')->get();
         $daftarKelas = $this->daftarKelas($pengguna, $tahunPelajaranId, $konteksGuruWali);
+        $kelasBisaDicetak = ! $konteksGuruWali && $tahunPelajaranId
+            ? $this->akses->kelasUntukCetak($pengguna, $tahunPelajaranId)->pluck('id') : collect();
 
         return view('rekap-poin-siswa.index', compact(
             'daftarSiswa',
             'daftarTahunPelajaran',
             'daftarKelas',
+            'kelasBisaDicetak',
             'ringkasan',
             'ringkasanKelas',
             'tahunPelajaranId',

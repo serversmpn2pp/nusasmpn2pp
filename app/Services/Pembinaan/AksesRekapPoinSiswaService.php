@@ -2,12 +2,15 @@
 
 namespace App\Services\Pembinaan;
 
+use App\Models\Kelas;
 use App\Models\Pengguna;
 use App\Models\Siswa;
 use Illuminate\Database\Eloquent\Builder;
 
 class AksesRekapPoinSiswaService
 {
+    public function __construct(private readonly PenugasanGuruBkTingkatService $penugasanBk) {}
+
     public function terapkanCakupan(
         Builder $query,
         Pengguna $pengguna,
@@ -97,5 +100,25 @@ class AksesRekapPoinSiswaService
 
         return $pengguna->kelasWaliIds() !== []
             || $pengguna->siswaWaliIds() !== [];
+    }
+
+    public function kelasUntukCetak(Pengguna $pengguna, int $tahunPelajaranId): Builder
+    {
+        $kelas = Kelas::query()->where('tahun_pelajaran_id', $tahunPelajaranId)->where('aktif', true);
+        if ($this->penugasanBk->bolehMemprosesSemuaTingkat($pengguna) || $pengguna->memilikiPeran('pimpinan')) {
+            return $kelas;
+        }
+
+        $tingkat = collect();
+        if ($pengguna->pegawai_id && $this->penugasanBk->petugasBk($pengguna)) {
+            if (! $this->penugasanBk->pembagianAktif($tahunPelajaranId)) {
+                return $kelas;
+            }
+            $tingkat = $this->penugasanBk->tingkatDitugaskan($pengguna, $tahunPelajaranId);
+        }
+
+        return $kelas->where(fn (Builder $query) => $query
+            ->where('wali_kelas_id', $pengguna->pegawai_id ?? 0)
+            ->orWhereIn('tingkat', $tingkat));
     }
 }

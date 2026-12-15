@@ -13,6 +13,7 @@ use App\Models\Pegawai;
 use App\Models\PendampinganSiswa;
 use App\Models\Pengguna;
 use App\Models\PenguranganPoinSiswa;
+use App\Models\PenugasanGuruBkTingkat;
 use App\Models\PenugasanGuruWaliSiswa;
 use App\Models\Peran;
 use App\Models\SanksiPoinSiswa;
@@ -233,6 +234,166 @@ class DokumenPoinSiswaTest extends TestCase
             'siswa' => $siswaLain,
             'tahun_pelajaran_id' => $tahun->id,
         ]))->assertForbidden();
+    }
+
+    public function test_pratinjau_kelas_mencakup_siswa_tanpa_poin_dan_hanya_rincian_resmi(): void
+    {
+        [$tahun, $kelas, $siswa, $waliKelas] = $this->buatSiswaLengkap();
+        $tanpaPoin = $this->tambahSiswaKelas($kelas, 'Siswa Tanpa Poin', 2);
+        $saldoNol = $this->tambahSiswaKelas($kelas, 'Siswa Saldo Nol', 3);
+        $this->tambahSiswaKelas($kelas, 'Siswa Sudah Pindah', 4, 'pindah');
+        $kelas->anggotaKelas()->update(['nomor_absen' => null]);
+        foreach ([$siswa, $tanpaPoin, $saldoNol] as $indeks => $murid) {
+            $kelas->anggotaKelas()->where('siswa_id', $murid->id)->update(['nomor_absen' => $indeks + 1]);
+        }
+        [$bk] = $this->buatAkunPeran('Guru BK Tingkat Delapan', '198001012010011001', 'bk');
+        [$bkLain] = $this->buatAkunPeran('Guru BK Tingkat Sembilan', '198001012010011002', 'bk');
+        [$wakil] = $this->buatAkunPeran('Wakil Kesiswaan Uji', '197701012003011002', 'wakil_pimpinan_kesiswaan');
+        $this->tetapkanBk($kelas, $bk);
+        $this->tetapkanBk($kelas, $bkLain, 9);
+
+        $resmi = $this->buatLaporan($tahun, $kelas, $siswa, 'PKEL-001', 'disahkan', 15);
+        $batal = $this->buatLaporan($tahun, $kelas, $siswa, 'PKEL-002', 'dibatalkan', 12);
+        $this->buatLaporan($tahun, $kelas, $siswa, 'PKEL-DRAF', 'pemeriksaan_bk', 98);
+        foreach ([[$resmi, 'Terlambat masuk sekolah'], [$batal, 'Butir dari laporan yang dibatalkan']] as [$laporan, $label]) {
+            $laporan->butirPelanggaranLaporan()->create([
+                'jenis_pelanggaran_siswa_id' => JenisPelanggaranSiswa::firstOrFail()->id,
+                'kode_pelanggaran' => 'PKEL', 'nama_pelanggaran' => $label, 'tingkat' => 'ringan', 'poin' => $laporan->total_poin,
+            ]);
+        }
+        $pengurangan = PenguranganPoinSiswa::create([
+            'siswa_id' => $siswa->id, 'tahun_pelajaran_id' => $tahun->id, 'tanggal_kegiatan' => '2026-09-03',
+            'jenis_kegiatan' => 'Menjadi petugas upacara', 'deskripsi' => 'Rincian internal kegiatan pengurangan',
+            'poin_pengurangan' => 5, 'status' => 'disetujui',
+        ]);
+        $this->buatTransaksiKelas($kelas, $siswa, 'saldo-awal', 4, '2026-08-20 08:00:00');
+        $this->buatTransaksiKelas($kelas, $siswa, 'resmi', 15, '2026-09-02 08:00:00', ['laporan_pembinaan_siswa_id' => $resmi->id]);
+        $this->buatTransaksiKelas($kelas, $siswa, 'pengurangan', -5, '2026-09-03 08:00:00', [
+            'jenis' => 'pengurangan', 'pengurangan_poin_siswa_id' => $pengurangan->id,
+        ]);
+        $this->buatTransaksiKelas($kelas, $siswa, 'batal-masuk', 12, '2026-09-05 08:00:00', ['laporan_pembinaan_siswa_id' => $batal->id]);
+        $this->buatTransaksiKelas($kelas, $siswa, 'batal-koreksi', -12, '2026-09-06 08:00:00', [
+            'jenis' => 'pembatalan', 'laporan_pembinaan_siswa_id' => $batal->id,
+        ]);
+        $this->buatTransaksiKelas($kelas, $siswa, 'setelah-batas', 50, '2026-12-16 08:00:00');
+        $this->buatTransaksiKelas($kelas, $saldoNol, 'nol-masuk', 7, '2026-12-15 23:59:00');
+        $this->buatTransaksiKelas($kelas, $saldoNol, 'nol-keluar', -7, '2026-12-15 23:59:10', ['jenis' => 'penyesuaian']);
+
+        $filter = ['tahun_pelajaran_id' => $tahun->id, 'kelas_id' => $kelas->id, 'periode' => 'rentang',
+            'tanggal_mulai' => '2026-09-01', 'tanggal_selesai' => '2026-12-15', 'tanggal_pembagian' => '2026-12-16'];
+        $this->actingAs($waliKelas->pengguna)->get(route('rekap-poin-siswa.index', ['kelas_id' => $kelas->id]))
+            ->assertOk()->assertSeeText('Cetak per Kelas');
+        $response = $this->get(route('dokumen-poin-siswa.kelas', $filter))
+            ->assertOk()->assertSeeText('Siswa Tanpa Poin')->assertSeeText('Siswa Saldo Nol')
+            ->assertDontSeeText('Siswa Sudah Pindah')->assertSeeText('Pembagian 16 Desember 2026')
+            ->assertSeeText($bk->nama_lengkap)->assertDontSeeText($bkLain->nama_lengkap)->assertSeeText($wakil->nama_lengkap);
+        $data = $response->original->getData();
+        $laporan = $data['laporan']->keyBy('anggota.siswa_id');
+        $this->assertSame([$siswa->id, $tanpaPoin->id, $saldoNol->id], $laporan->keys()->all());
+        $rekap = $laporan[$siswa->id];
+        $this->assertSame(4, $rekap['saldo_awal']);
+        $this->assertSame(27, $rekap['bertambah']);
+        $this->assertSame(17, $rekap['berkurang']);
+        $this->assertSame(14, $rekap['saldo_akhir']);
+        $this->assertCount(4, $rekap['transaksi']);
+        $this->assertSame(0, $laporan[$saldoNol->id]['saldo_akhir']);
+        $this->assertCount(2, $laporan[$saldoNol->id]['transaksi']);
+        $this->assertTrue($laporan[$tanpaPoin->id]['transaksi']->isEmpty());
+
+        $html = view('dokumen-poin-siswa.kelas-pdf', $data + ['marginSamping' => 38])->render();
+        $this->assertStringContainsString('Terlambat masuk sekolah', $html);
+        $this->assertStringContainsString('Menjadi petugas upacara', $html);
+        $this->assertStringContainsString('Koreksi poin resmi', $html);
+        $this->assertStringContainsString('Tidak ada poin tercatat pada periode ini.', $html);
+        foreach (['PKEL-DRAF', 'Butir dari laporan yang dibatalkan', 'Kronologi untuk dokumen poin siswa', 'Catatan transaksi internal', 'Rincian internal kegiatan pengurangan'] as $privat) {
+            $this->assertStringNotContainsString($privat, $html);
+        }
+        if (getenv('NUSA_CHECK_PDF_POIN')) {
+            file_put_contents(storage_path('framework/testing/nusa-rekap-poin-preview.html'), $response->getContent());
+        }
+        $this->get(route('dokumen-poin-siswa.cetak-kelas', $filter))->assertOk()->assertHeader('Content-Type', 'application/pdf');
+    }
+
+    public function test_cetak_kelas_memeriksa_cakupan_dan_pilihan_penandatangan_di_server(): void
+    {
+        [$tahun, $kelas, , $waliKelas, $guruWali] = $this->buatSiswaLengkap();
+        $lain = Kelas::create(['tahun_pelajaran_id' => $tahun->id, 'nama' => 'IX.A', 'tingkat' => 9, 'aktif' => true]);
+        [$bk] = $this->buatAkunPeran('Guru BK A', '198001012010011001', 'bk');
+        [$bkCadangan] = $this->buatAkunPeran('Guru BK B', '198001012010011002', 'bk');
+        [$bkLain] = $this->buatAkunPeran('Guru BK C', '198001012010011003', 'bk');
+        $this->tetapkanBk($kelas, $bk);
+        $this->tetapkanBk($kelas, $bkCadangan);
+        $this->tetapkanBk($lain, $bkLain);
+        $filter = ['tahun_pelajaran_id' => $tahun->id, 'kelas_id' => $kelas->id, 'tanggal_pembagian' => '2026-12-16'];
+
+        $this->actingAs($guruWali->pengguna)->get(route('dokumen-poin-siswa.kelas', $filter))->assertForbidden();
+        $this->get(route('dokumen-poin-siswa.cetak-kelas', $filter))->assertForbidden();
+        $this->actingAs($waliKelas->pengguna)->get(route('dokumen-poin-siswa.kelas', [...$filter, 'kelas_id' => $lain->id]))->assertForbidden();
+        $this->actingAs($bk->pengguna)->get(route('dokumen-poin-siswa.cetak-kelas', [...$filter, 'kelas_id' => $lain->id]))->assertForbidden();
+        $this->get(route('dokumen-poin-siswa.kelas', $filter))->assertOk()
+            ->assertSeeText($bk->nama_lengkap)->assertSeeText($bkCadangan->nama_lengkap)->assertDontSeeText($bkLain->nama_lengkap);
+        $this->getJson(route('dokumen-poin-siswa.cetak-kelas', $filter))->assertUnprocessable()->assertJsonValidationErrors('guru_bk_id');
+        $this->getJson(route('dokumen-poin-siswa.cetak-kelas', [...$filter, 'guru_bk_id' => $bkLain->id]))
+            ->assertUnprocessable()->assertJsonValidationErrors('guru_bk_id');
+        $this->getJson(route('dokumen-poin-siswa.cetak-kelas', [...$filter, 'guru_bk_id' => $bkCadangan->id, 'wakil_kesiswaan_id' => $bk->id]))
+            ->assertUnprocessable()->assertJsonValidationErrors('wakil_kesiswaan_id');
+        $this->get(route('dokumen-poin-siswa.cetak-kelas', [...$filter, 'guru_bk_id' => $bkCadangan->id]))->assertOk();
+    }
+
+    public function test_pdf_per_kelas_memuat_halaman_lanjutan_dan_memulai_siswa_berikut_di_halaman_baru(): void
+    {
+        [$tahun, $kelas, $siswa, $waliKelas] = $this->buatSiswaLengkap();
+        $siswa->update(['nama_lengkap' => 'Alya Maharani Putri']);
+        $kelas->anggotaKelas()->where('siswa_id', $siswa->id)->update(['nomor_absen' => 1]);
+        $this->tambahSiswaKelas($kelas, 'Bima Pratama', 2);
+        [$bk] = $this->buatAkunPeran('Rina Mayang, S.Pd.', '198001012010011001', 'bk');
+        $this->buatAkunPeran('Surya Putra, M.Pd.', '197701012003011002', 'wakil_pimpinan_kesiswaan');
+        $this->tetapkanBk($kelas, $bk);
+
+        $resmi = $this->buatLaporan($tahun, $kelas, $siswa, 'PKEL-PDF', 'disahkan', 2);
+        $resmi->update(['tanggal_kejadian' => '2026-08-01']);
+        $resmi->butirPelanggaranLaporan()->create([
+            'jenis_pelanggaran_siswa_id' => JenisPelanggaranSiswa::firstOrFail()->id,
+            'kode_pelanggaran' => 'PKEL', 'nama_pelanggaran' => 'Datang setelah bel masuk sekolah', 'tingkat' => 'ringan', 'poin' => 2,
+        ]);
+        for ($i = 1; $i <= 26; $i++) {
+            $this->buatTransaksiKelas($kelas, $siswa, 'panjang-'.$i, 2, sprintf('2026-08-%02d 10:00:00', $i), ['laporan_pembinaan_siswa_id' => $resmi->id]);
+        }
+
+        $response = $this->actingAs($waliKelas->pengguna)->get(route('dokumen-poin-siswa.cetak-kelas', [
+            'tahun_pelajaran_id' => $tahun->id, 'kelas_id' => $kelas->id, 'semester' => 'ganjil', 'tanggal_pembagian' => '2026-12-16',
+        ]))->assertOk()->assertHeader('Content-Type', 'application/pdf');
+        $this->assertStringContainsString('inline;', $response->headers->get('Content-Disposition'));
+        $this->assertStringContainsString('no-store', $response->headers->get('Cache-Control'));
+        $pdf = $response->getContent();
+        $this->assertStringStartsWith('%PDF-', $pdf);
+        $this->assertGreaterThanOrEqual(3, preg_match_all('~/Type\s*/Page\b~', $pdf));
+
+        if (getenv('NUSA_CHECK_PDF_POIN')) {
+            file_put_contents(storage_path('framework/testing/nusa-rekap-poin-contoh.pdf'), $pdf);
+        }
+    }
+
+    private function tambahSiswaKelas(Kelas $kelas, string $nama, int $nomor, string $status = 'aktif'): Siswa
+    {
+        $siswa = Siswa::create(['nama_lengkap' => $nama, 'nis' => 'KEL-'.$nomor, 'aktif' => true]);
+        $kelas->anggotaKelas()->create(['tahun_pelajaran_id' => $kelas->tahun_pelajaran_id,
+            'siswa_id' => $siswa->id, 'nomor_absen' => $nomor, 'status_keanggotaan' => $status]);
+
+        return $siswa;
+    }
+
+    private function tetapkanBk(Kelas $kelas, Pegawai $pegawai, ?int $tingkat = null): void
+    {
+        PenugasanGuruBkTingkat::create(['tahun_pelajaran_id' => $kelas->tahun_pelajaran_id, 'pegawai_id' => $pegawai->id,
+            'tingkat' => $tingkat ?? $kelas->tingkat, 'tanggal_mulai' => '2026-07-01', 'aktif' => true]);
+    }
+
+    private function buatTransaksiKelas(Kelas $kelas, Siswa $siswa, string $kunci, int $poin, string $tanggal, array $tambahan = []): void
+    {
+        TransaksiPoinSiswa::create($tambahan + ['tahun_pelajaran_id' => $kelas->tahun_pelajaran_id, 'siswa_id' => $siswa->id,
+            'kunci_sumber' => 'uji-poin-kelas:'.$kunci, 'jenis' => 'pelanggaran', 'poin' => $poin,
+            'keterangan' => 'Catatan transaksi internal', 'tercatat_pada' => $tanggal]);
     }
 
     private function buatSiswaLengkap(): array

@@ -46,9 +46,12 @@
         </div>
         @unless($konteksGuruWali)
             <div class="actions">
+                @if ($kelasBisaDicetak->isNotEmpty())
+                    <a href="{{ route('dokumen-poin-siswa.kelas', array_filter(['tahun_pelajaran_id' => $tahunPelajaranId, 'kelas_id' => $kelasBisaDicetak->contains($kelasId) ? $kelasId : null])) }}" class="button button-primary"><i data-lucide="printer" aria-hidden="true"></i> Cetak per Kelas</a>
+                @endif
                 <a href="{{ route('sanksi-poin-siswa.index') }}" class="button button-muted">Pelaksanaan Sanksi</a>
                 @izin('poin_siswa.reward_kelola')
-                    <a href="{{ route('pengurangan-poin-siswa.index') }}" class="button button-primary">Pengurangan Poin</a>
+                    <a href="{{ route('pengurangan-poin-siswa.index') }}" class="button button-muted">Pengurangan Poin</a>
                 @endizin
             </div>
         @endunless
