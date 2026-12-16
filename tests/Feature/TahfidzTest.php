@@ -20,6 +20,7 @@ use App\Models\WisudaTahfidz;
 use App\Services\Notifikasi\IsiPushNotifikasiService;
 use App\Services\Tahfidz\AksesTahfidz;
 use App\Services\Tahfidz\CapaianTahfidzService;
+use App\Support\PenulisExcelLegerTahfidz;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
@@ -27,6 +28,7 @@ use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use Tests\TestCase;
+use ZipArchive;
 
 class TahfidzTest extends TestCase
 {
@@ -789,6 +791,246 @@ class TahfidzTest extends TestCase
         $this->assertDatabaseCount('publikasi_rapor_tahfidz', 0);
         $this->assertDatabaseCount('notifikasi_pengguna', 0);
         $this->assertDatabaseCount('setoran_tahfidz', 3);
+    }
+
+    public function test_leger_dan_excel_memakai_nilai_tertinggi_sesuai_target_dan_tanggal_rapor(): void
+    {
+        [$tahun, [$tujuh, $delapan, $sembilan]] = $this->sekolah();
+        $guru = $this->akunPegawai('Pembimbing Leger');
+        $kelompok = $this->kelompok($tahun, $guru, 'Kelompok Leger & Lintas Tingkat');
+        $belum = Siswa::create(['nama_lengkap' => 'Peserta Belum Setor', 'aktif' => true]);
+        $belum->anggotaKelas()->create([
+            'tahun_pelajaran_id' => $tahun->id, 'kelas_id' => $tujuh->anggotaKelas()->sole()->kelas_id,
+            'status_keanggotaan' => 'aktif', 'nomor_absen' => 2,
+        ]);
+        $this->actingAs($this->admin())->putAnggota($kelompok, [$tujuh->id, $delapan->id, $sembilan->id, $belum->id])->assertSessionHasNoErrors();
+        $anggota = $kelompok->anggotaAktif()->get()->keyBy('siswa_id');
+        TargetRaporTahfidz::create(['tahun_pelajaran_id' => $tahun->id, 'tingkat' => 7,
+            'target' => 3, 'mode' => 'tetap', 'surah' => [112, 113, 114], 'tanggal_rapor' => '2026-11-04']);
+        TargetRaporTahfidz::create(['tahun_pelajaran_id' => $tahun->id, 'tingkat' => 8,
+            'target' => 2, 'mode' => 'bebas', 'surah' => [], 'tanggal_rapor' => '2026-11-05']);
+
+        foreach ([
+            '2026-11-03' => [[$tujuh, 112, 90.25], [$tujuh, 113, 0], [$tujuh, 78, 99.5],
+                [$delapan, 78, 90.5], [$delapan, 79, 81], [$delapan, 112, 75], [$sembilan, 114, 77.5]],
+            '2026-11-04' => [[$tujuh, 112, 75]],
+            '2026-11-05' => [[$tujuh, 112, 100], [$delapan, 79, 98]],
+            '2026-11-06' => [[$delapan, 79, 100]],
+        ] as $tanggal => $nilai) {
+            $sesi = $kelompok->pertemuan()->create(['tanggal' => $tanggal]);
+            foreach ($nilai as [$siswa, $nomor, $angka]) {
+                $sesi->setoran()->create(['anggota_tahfidz_id' => $anggota[$siswa->id]->id,
+                    'nomor_surah' => $nomor, 'nilai' => $angka, 'token_setoran' => (string) Str::uuid()]);
+            }
+        }
+
+        $index = route('tahfidz.rapor.leger', ['kelompok' => $kelompok->id]);
+        $ekspor = route('tahfidz.rapor.leger.excel', $kelompok);
+        $halaman = $this->actingAs($guru)->get($index)->assertOk()
+            ->assertSeeText('Leger Nilai Tahfidz')->assertSee($ekspor, false)
+            ->assertSeeText('Peserta Belum Setor')->assertSeeText('Target belum diatur');
+        $this->capture('leger', $halaman);
+        $this->assertCount(37, $halaman->viewData('surah'));
+        $baris = $halaman->viewData('baris')->keyBy('anggota.siswa_id');
+        $this->assertCount(4, $baris);
+        $this->assertSame('90.25', $baris[$tujuh->id]['setoran_terbaik'][112]->nilai);
+        $this->assertSame('0.00', $baris[$tujuh->id]['setoran_terbaik'][113]->nilai);
+        $this->assertFalse($baris[$tujuh->id]['setoran_terbaik']->has(114));
+        $this->assertSame([112, 113, 114], $baris[$tujuh->id]['surah_rapor']->keys()->all());
+        $this->assertSame(30.08, $baris[$tujuh->id]['nilai_akhir']);
+        $this->assertSame('98.00', $baris[$delapan->id]['setoran_terbaik'][79]->nilai);
+        $this->assertSame([78, 79], $baris[$delapan->id]['surah_rapor']->keys()->all());
+        $this->assertSame(94.25, $baris[$delapan->id]['nilai_akhir']);
+        $this->assertSame('Sangat Baik', $baris[$delapan->id]['predikat']);
+        $this->assertSame('77.50', $baris[$sembilan->id]['setoran_terbaik'][114]->nilai);
+        $this->assertNull($baris[$sembilan->id]['nilai_akhir']);
+        $this->assertNull($baris[$belum->id]['nilai_akhir']);
+        foreach ([$tujuh, $delapan, $belum] as $siswa) {
+            $rapor = $this->get(route('tahfidz.rapor.cetak', [$kelompok, $anggota[$siswa->id]]))->assertOk();
+            $this->assertSame($rapor->viewData('rata'), $baris[$siswa->id]['nilai_akhir']);
+        }
+
+        $response = $this->get($ekspor)->assertOk()->assertHeader('Content-Type', PenulisExcelLegerTahfidz::MIME)
+            ->assertDownload('leger-tahfidz-kelompok-leger-lintas-tingkat-20262027.xlsx');
+        $this->assertStringContainsString('no-store', $response->headers->get('Cache-Control'));
+        $path = $response->baseResponse->getFile()->getPathname();
+        $zip = new ZipArchive;
+        $this->assertTrue($zip->open($path));
+        try {
+            $xml = simplexml_load_string($zip->getFromName('xl/worksheets/sheet1.xml'));
+            $this->assertNotFalse($xml);
+            $xml->registerXPathNamespace('x', 'http://schemas.openxmlformats.org/spreadsheetml/2006/main');
+            $sel = fn (string $ref) => $xml->xpath('//x:c[@r="'.$ref.'"]')[0];
+
+            $this->assertCount(45, $xml->xpath('//x:row[@r="5"]/x:c'));
+            $pane = $xml->xpath('//x:pane')[0];
+            $this->assertSame('2', (string) $pane['xSplit']);
+            $this->assertSame('C6', (string) $pane['topLeftCell']);
+            $this->assertSame('A5:AS9', (string) $xml->xpath('//x:autoFilter')[0]['ref']);
+            $this->assertSame('Peserta Tujuh', (string) $sel('B9')->is->t);
+            $this->assertSame('30.08', (string) $sel('E9')->v);
+            $this->assertSame('94.25', (string) $sel('E7')->v);
+            $this->assertSame('90.25', (string) $sel('AQ9')->v);
+            $this->assertSame('0', (string) $sel('AR9')->v);
+            $this->assertSame('', (string) $sel('AR9')['t']);
+            $this->assertCount(0, $sel('AS9')->v);
+            $this->assertSame((string) $sel('AR9')['s'], (string) $sel('AS9')['s']);
+            $this->assertNotSame((string) $sel('I9')['s'], (string) $sel('AQ9')['s']);
+            $this->assertCount(0, $sel('E6')->v);
+            $this->assertCount(0, $sel('E8')->v);
+            $this->assertSame([], $xml->xpath('//x:f'));
+            if (getenv('NUSA_CAPTURE_TAHFIDZ')) {
+                File::copy($path, storage_path('framework/testing/tahfidz/leger.xlsx'));
+            }
+        } finally {
+            $zip->close();
+            File::delete($path);
+        }
+    }
+
+    public function test_akses_leger_dan_excel_mengikuti_cakupan_rapor_tahfidz(): void
+    {
+        [$tahun, $siswa] = $this->sekolah();
+        $guru = $this->akunPegawai('Pembimbing Leger Sendiri');
+        $guruLain = $this->akunPegawai('Pembimbing Leger Lain');
+        $kelompok = $this->kelompok($tahun, $guru);
+        $lain = $this->kelompok($tahun, $guruLain, 'Kelompok Leger Tidak Boleh Dibaca');
+        $index = fn (KelompokTahfidz $item) => route('tahfidz.rapor.leger', ['kelompok' => $item->id]);
+        $ekspor = fn (KelompokTahfidz $item) => route('tahfidz.rapor.leger.excel', $item);
+
+        $this->actingAs($guru)->get($index($kelompok))->assertOk()->assertSeeText('Belum ada anggota pada kelompok ini.')
+            ->assertDontSeeText($lain->nama);
+        $this->get($index($lain))->assertNotFound();
+        $this->get($ekspor($lain))->assertNotFound();
+        $kelompok->update(['aktif' => false]);
+        $this->get($index($kelompok))->assertNotFound();
+        $this->get($ekspor($kelompok))->assertNotFound();
+
+        $this->actingAs($this->akunOrangTua('wali-leger', $siswa[0]))->get($index($lain))->assertForbidden();
+        $this->get($ekspor($lain))->assertForbidden();
+        $this->actingAs($this->koordinator())->get($index($kelompok))->assertOk()->assertSeeText($lain->nama);
+    }
+
+    public function test_leger_tingkat_menggabungkan_kelompok_dan_memberi_peringkat_berdasarkan_nilai_akhir(): void
+    {
+        [$tahun, [$alya, $delapan, $sembilan]] = $this->sekolah();
+        $alya->update(['nama_lengkap' => 'Alya Tujuh']);
+        $kelasId = $alya->anggotaKelas()->sole()->kelas_id;
+        $siswaTujuh = function (string $nama, int $absen) use ($tahun, $kelasId): Siswa {
+            $siswa = Siswa::create(['nama_lengkap' => $nama, 'aktif' => true]);
+            $siswa->anggotaKelas()->create(['tahun_pelajaran_id' => $tahun->id, 'kelas_id' => $kelasId,
+                'status_keanggotaan' => 'aktif', 'nomor_absen' => $absen]);
+
+            return $siswa;
+        };
+        $bima = $siswaTujuh('Bima Tujuh', 2);
+        $citra = $siswaTujuh('Citra Tujuh', 3);
+        $dian = $siswaTujuh('Dian Tujuh', 4);
+        $belum = $siswaTujuh('Ella Tujuh', 5);
+        $farah = $siswaTujuh('Farah Tujuh', 6);
+        $guru = $this->akunPegawai('Pembimbing Timur');
+        $arsip = $this->kelompok($tahun, $guru, 'Kelompok Arsip');
+        $timur = $this->kelompok($tahun, $guru, 'Kelompok Timur');
+        $barat = $this->kelompok($tahun, $this->akunPegawai('Pembimbing Barat'), 'Kelompok Barat');
+        [$tahunLama, [$siswaLama]] = $this->sekolah('2025/2026', false);
+        $siswaLama->update(['nama_lengkap' => 'Peserta Tahun Lalu']);
+        $kelompokLama = $this->kelompok($tahunLama, $guru, 'Kelompok Tahun Lalu');
+
+        $this->actingAs($this->admin())->putAnggota($arsip, [$alya->id, $farah->id])->assertSessionHasNoErrors();
+        $arsip->update(['aktif' => false]);
+        $this->putAnggota($timur, [$alya->id, $dian->id, $delapan->id])->assertSessionHasNoErrors();
+        $this->putAnggota($barat, [$bima->id, $citra->id, $belum->id, $sembilan->id])->assertSessionHasNoErrors();
+        $this->putAnggota($kelompokLama, [$siswaLama->id])->assertSessionHasNoErrors();
+        TargetRaporTahfidz::create(['tahun_pelajaran_id' => $tahun->id, 'tingkat' => 7,
+            'target' => 2, 'mode' => 'bebas', 'surah' => [], 'tanggal_rapor' => '2026-11-04']);
+        TargetRaporTahfidz::create(['tahun_pelajaran_id' => $tahun->id, 'tingkat' => 8,
+            'target' => 1, 'mode' => 'tetap', 'surah' => [112], 'tanggal_rapor' => '2026-11-04']);
+
+        foreach ([
+            [$arsip, '2026-11-02', [[$alya, 112, 97]]],
+            [$timur, '2026-11-03', [[$alya, 113, 88], [$dian, 112, 0], [$delapan, 112, 85]]],
+            [$barat, '2026-11-04', [[$bima, 112, 92.5], [$bima, 113, 92.5], [$citra, 112, 100], [$sembilan, 112, 77]]],
+            [$barat, '2026-11-05', [[$citra, 113, 100]]],
+        ] as [$kelompok, $tanggal, $nilai]) {
+            $anggota = $kelompok->anggotaAktif()->get()->keyBy('siswa_id');
+            $sesi = $kelompok->pertemuan()->create(['tanggal' => $tanggal]);
+            foreach ($nilai as [$siswa, $nomor, $angka]) {
+                $sesi->setoran()->create(['anggota_tahfidz_id' => $anggota[$siswa->id]->id,
+                    'nomor_surah' => $nomor, 'nilai' => $angka, 'token_setoran' => (string) Str::uuid()]);
+            }
+        }
+
+        $filter = ['tahun' => $tahun->id, 'tingkat' => 7];
+        $koordinator = $this->koordinator();
+        DB::enableQueryLog();
+        DB::flushQueryLog();
+        $halaman = $this->actingAs($koordinator)->get(route('tahfidz.rapor.leger.tingkat', $filter))->assertOk();
+        $kueriSetoran = collect(DB::getQueryLog())->filter(fn ($q) => str_contains($q['query'], 'setoran_terurut'))->count();
+        DB::disableQueryLog();
+        $this->assertSame(1, $kueriSetoran, 'Kelompok berbeda pada tingkat yang sama harus dihitung bersama.');
+        $halaman->assertSeeText('2 siswa (seri)')->assertSeeText('3 kelompok')->assertDontSeeText('Peserta Tahun Lalu');
+        $this->capture('legertingkat', $halaman);
+        $baris = $halaman->viewData('baris');
+        $this->assertSame([$alya->id, $bima->id, $citra->id, $dian->id, $belum->id, $farah->id], $baris->pluck('anggota.siswa_id')->all());
+        $this->assertSame([1, 1, 3, 4, null, null], $baris->pluck('peringkat')->all());
+        $this->assertSame([92.5, 92.5, 50.0, 0.0, null, null], $baris->pluck('nilai_akhir')->all());
+        $this->assertSame('Kelompok Timur', $baris[0]['anggota']->kelompok->nama);
+        $this->assertSame('97.00', $baris[0]['setoran_terbaik'][112]->nilai);
+
+        $kelasDelapan = $this->get(route('tahfidz.rapor.leger.tingkat', [...$filter, 'tingkat' => 8]))
+            ->assertOk()->assertSeeText('Peserta Delapan')->assertDontSeeText('Alya Tujuh')->viewData('baris');
+        $this->assertSame([1], $kelasDelapan->pluck('peringkat')->all());
+        $this->assertSame([85.0], $kelasDelapan->pluck('nilai_akhir')->all());
+        $this->get(route('tahfidz.rapor.leger.tingkat', [...$filter, 'tingkat' => 9]))
+            ->assertOk()->assertSeeText('Peserta Sembilan')->assertSeeText('Target belum diatur')->assertSeeText('Belum ada nilai akhir yang bisa diperingkat.');
+        $this->get(route('tahfidz.rapor.leger.tingkat', [...$filter, 'tahun' => $tahunLama->id]))
+            ->assertOk()->assertSeeText('Peserta Tahun Lalu')->assertDontSeeText('Alya Tujuh');
+
+        $ekspor = $this->get(route('tahfidz.rapor.leger.tingkat.excel', $filter))->assertOk()
+            ->assertHeader('Content-Type', PenulisExcelLegerTahfidz::MIME)->assertDownload('leger-tahfidz-tingkat-7-20262027.xlsx');
+        $this->assertStringContainsString('no-store', $ekspor->headers->get('Cache-Control'));
+        $path = $ekspor->baseResponse->getFile()->getPathname();
+        $zip = new ZipArchive;
+        $this->assertTrue($zip->open($path));
+        try {
+            $xml = simplexml_load_string($zip->getFromName('xl/worksheets/sheet1.xml'));
+            $this->assertNotFalse($xml);
+            $xml->registerXPathNamespace('x', 'http://schemas.openxmlformats.org/spreadsheetml/2006/main');
+            $sel = fn (string $ref) => $xml->xpath('//x:c[@r="'.$ref.'"]')[0];
+            $this->assertCount(46, $xml->xpath('//x:row[@r="5"]/x:c'));
+            $this->assertSame('Peringkat', (string) $sel('A5')->is->t);
+            $this->assertSame('Alya Tujuh', (string) $sel('B6')->is->t);
+            $this->assertSame('Kelompok Timur', (string) $sel('D6')->is->t);
+            $this->assertSame(['1', '1', '3', '4', '', ''], array_map(fn ($r) => (string) $sel('A'.$r)->v, range(6, 11)));
+            $this->assertSame(['92.5', '92.5', '50', '0', '', ''], array_map(fn ($r) => (string) $sel('F'.$r)->v, range(6, 11)));
+            $this->assertSame('C6', (string) $xml->xpath('//x:pane')[0]['topLeftCell']);
+            if (getenv('NUSA_CAPTURE_TAHFIDZ')) {
+                File::copy($path, storage_path('framework/testing/tahfidz/legertingkat.xlsx'));
+            }
+        } finally {
+            $zip->close();
+            File::delete($path);
+        }
+    }
+
+    public function test_leger_tingkat_hanya_dapat_dibuka_dan_diekspor_oleh_pengelola_tahfidz(): void
+    {
+        [$tahun, $siswa] = $this->sekolah();
+        $guru = $this->akunPegawai('Pembimbing Biasa');
+        $kelompok = $this->kelompok($tahun, $guru);
+        $filter = ['tahun' => $tahun->id, 'tingkat' => 7];
+        $index = route('tahfidz.rapor.leger.tingkat', $filter);
+        $ekspor = route('tahfidz.rapor.leger.tingkat.excel', $filter);
+
+        $this->actingAs($guru)->get(route('tahfidz.rapor.leger', ['kelompok' => $kelompok->id]))
+            ->assertOk()->assertDontSeeText('Leger per tingkat');
+        $this->get($index)->assertForbidden();
+        $this->get($ekspor)->assertForbidden();
+        $this->actingAs($this->akunOrangTua('wali-leger-tingkat', $siswa[0]))->get($index)->assertForbidden();
+        $this->get($ekspor)->assertForbidden();
+        $this->actingAs($this->koordinator())->get($index)->assertOk()->assertSeeText('Belum ada anggota Tahfidz di tingkat ini.');
+        $this->getJson(route('tahfidz.rapor.leger.tingkat.excel', [...$filter, 'tingkat' => 6]))
+            ->assertUnprocessable()->assertJsonValidationErrors('tingkat');
     }
 
     private function akunOrangTua(string $username, Siswa ...$anak): Pengguna

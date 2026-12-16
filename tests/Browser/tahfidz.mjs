@@ -50,12 +50,12 @@ try {
 
     for (const [width, height] of [[320, 740], [360, 800], [768, 1024], [1024, 768], [1440, 900]]) {
         await page.setViewportSize({width, height});
-        for (const fixture of ['index', 'empty', 'form', 'detail', 'anggota', 'perpindahan', 'pertukaran', 'surah', 'pembimbing', 'jadwal', 'pertemuan', 'riwayat', 'rekapkelompok', 'rekapsiswa', 'targetrapor', 'raporkelompok', 'raporkelompokblokir', 'wisuda', 'anak', 'anakdokumen']) {
+        for (const fixture of ['index', 'empty', 'form', 'detail', 'anggota', 'perpindahan', 'pertukaran', 'surah', 'pembimbing', 'jadwal', 'pertemuan', 'riwayat', 'rekapkelompok', 'rekapsiswa', 'targetrapor', 'raporkelompok', 'raporkelompokblokir', 'leger', 'legertingkat', 'wisuda', 'anak', 'anakdokumen']) {
             await page.goto(`http://localhost/_tahfidz-qa/${fixture}`);
             const content = page.locator('.tf-page');
             await content.waitFor();
             const modeOrtu = fixture.startsWith('anak');
-            const modeRapor = ['targetrapor', 'raporkelompok', 'raporkelompokblokir'].includes(fixture);
+            const modeRapor = ['targetrapor', 'raporkelompok', 'raporkelompokblokir', 'leger', 'legertingkat'].includes(fixture);
             const modePindah = ['perpindahan', 'pertukaran'].includes(fixture);
             const menu = modeOrtu ? page.locator('[data-sidebar-item][href$="/tahfidz-anak"]')
                 : page.locator(`[data-sidebar-item][data-sidebar-search-text="akademik penilaian ${modeRapor ? 'rapor tahfidz' : modePindah ? 'perpindahan tahfidz' : 'tahfidz'}"]`);
@@ -155,6 +155,34 @@ try {
                     assert.equal(await content.getByRole('link', {name: /^Pratinjau rapor/}).count(), 2);
                 }
             }
+            if (fixture.startsWith('leger')) {
+                const grid = content.getByRole('region', {name: 'Tabel leger nilai Tahfidz'});
+                const perTingkat = fixture === 'legertingkat';
+                assert.equal(await content.getByRole('link', {name: perTingkat ? 'Leger per tingkat' : 'Leger nilai', exact: true}).getAttribute('aria-current'), 'page');
+                const excel = await content.getByRole('link', {name: 'Ekspor Excel'}).getAttribute('href');
+                if (perTingkat) {
+                    assert.match(excel, /\/tahfidz\/rapor\/leger\/tingkat\/excel\?tahun=\d+&tingkat=7$/);
+                    assert.equal(await content.getByLabel('Tingkat', {exact: true}).inputValue(), '7');
+                    assert.equal(await grid.getByRole('columnheader', {name: 'Kelompok Tahfidz'}).count(), 1);
+                    assert.ok(await grid.getByRole('columnheader', {name: 'Peringkat'}).evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+                    assert.deepEqual((await grid.locator('tbody .tf-leger-no').allTextContents()).map(s => s.trim()), ['1', '1', '3', '4', '\u2013', '\u2013']);
+                    assert.deepEqual(await grid.locator('tbody .tf-leger-akhir strong').allTextContents(), ['92,50', '92,50', '50,00', '0,00']);
+                } else {
+                    assert.match(excel, /\/tahfidz\/rapor\/leger\/\d+\/excel$/);
+                    assert.equal(await grid.locator('tbody tr').count(), 4);
+                    assert.deepEqual(await grid.locator('tbody .tf-leger-akhir strong').allTextContents(), ['94,25', '30,08']);
+                }
+                assert.ok(await page.evaluate(() => document.body.scrollWidth <= innerWidth + 1), 'Halaman leger tidak boleh melebar mengikuti seluruh tabel.');
+                assert.equal(await grid.locator('thead .tf-leger-surah').count(), 37);
+                assert.ok(await grid.evaluate(el => {
+                    const nama = el.querySelector('tbody .tf-leger-nama');
+                    const kiri = nama.getBoundingClientRect().left;
+                    el.scrollLeft = el.scrollWidth;
+                    const tetap = el.scrollLeft > 0 && Math.abs(nama.getBoundingClientRect().left - kiri) <= 1;
+                    el.scrollLeft = 0;
+                    return tetap;
+                }), 'Kolom nama harus tetap terlihat saat menggulir semua surah.');
+            }
             if (fixture === 'wisuda') {
                 const acara = content.getByLabel('Acara wisuda', {exact: true});
                 await acara.selectOption({label: '12/12/2026 - Wisuda Tahfidz NUSA'});
@@ -203,7 +231,7 @@ try {
                 await status.selectOption('');
             }
 
-            if ([360, 1440].includes(width) && ['index', 'form', 'anggota', 'surah', 'jadwal', 'pertemuan', 'riwayat', 'rekapkelompok', 'rekapsiswa', 'targetrapor', 'raporkelompok', 'raporkelompokblokir', 'wisuda', 'anak', 'anakdokumen'].includes(fixture)) {
+            if ([360, 1440].includes(width) && ['index', 'form', 'anggota', 'surah', 'jadwal', 'pertemuan', 'riwayat', 'rekapkelompok', 'rekapsiswa', 'targetrapor', 'raporkelompok', 'raporkelompokblokir', 'leger', 'legertingkat', 'wisuda', 'anak', 'anakdokumen'].includes(fixture)) {
                 await page.screenshot({path: resolve(output, `${fixture}-${width}.png`), fullPage: true, animations: 'disabled'});
             }
             checked++;

@@ -5,6 +5,7 @@ namespace App\Services\Tahfidz;
 use App\Models\SetoranTahfidz;
 use App\Models\SurahTahfidz;
 use App\Models\TargetRaporTahfidz;
+use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 
@@ -22,16 +23,24 @@ class CapaianTahfidzService
 
     public function raporBanyak(array $siswaIds, TargetRaporTahfidz $target): array
     {
-        $terbaik = $this->setoranPerSurah($this->setoranTahun($target->tahun_pelajaran_id, $siswaIds)
-            ->whereDate('pertemuan.tanggal', '<=', $target->tanggal_rapor->toDateString()), utamakanNilai: true)->groupBy('siswa_id');
+        $terbaik = $this->setoranTerbaikTahun($target->tahun_pelajaran_id, $siswaIds, $target->tanggal_rapor);
         $surah = SurahTahfidz::orderBy('nomor')->get()->keyBy('nomor');
 
         return collect($siswaIds)->mapWithKeys(fn (int $id) => [$id => $this->hitungRapor(
-            $terbaik->get($id, collect())->keyBy('nomor_surah'), $surah, $target,
+            $terbaik->get($id, collect()), $surah, $target,
         )])->all();
     }
 
-    private function hitungRapor(Collection $terbaik, Collection $surah, TargetRaporTahfidz $target): array
+    public function setoranTerbaikTahun(int $tahunId, array $siswaIds, ?CarbonInterface $batas = null): Collection
+    {
+        $setoran = $this->setoranTahun($tahunId, $siswaIds)
+            ->when($batas, fn ($query) => $query->whereDate('pertemuan.tanggal', '<=', $batas->toDateString()));
+
+        return $this->setoranPerSurah($setoran, utamakanNilai: true)->groupBy('siswa_id')
+            ->map(fn (Collection $perSiswa) => $perSiswa->keyBy('nomor_surah'));
+    }
+
+    public function hitungRapor(Collection $terbaik, Collection $surah, TargetRaporTahfidz $target): array
     {
         $nomor = $target->mode === 'tetap' ? collect($target->surah)->sort()->values()
             : $terbaik->sort(fn ($a, $b) => (float) $b->nilai <=> (float) $a->nilai ?: $a->nomor_surah <=> $b->nomor_surah)

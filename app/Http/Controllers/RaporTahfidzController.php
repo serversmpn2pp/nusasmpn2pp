@@ -9,10 +9,13 @@ use App\Models\TargetRaporTahfidz;
 use App\Services\Tahfidz\AksesTahfidz;
 use App\Services\Tahfidz\PublikasiTahfidzService;
 use App\Services\Tahfidz\RaporTahfidzService;
+use App\Support\PenulisExcelLegerTahfidz;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 class RaporTahfidzController extends Controller
 {
@@ -21,18 +24,57 @@ class RaporTahfidzController extends Controller
 
     public function index(Request $request)
     {
-        $cakupan = $this->kelompokRapor($request);
-        $filter = $request->validate(['kelompok' => ['nullable', 'integer', 'min:1']]);
-        $kelompokList = $cakupan->orderByDesc('aktif')->orderByDesc('tahun_pelajaran_id')->orderBy('nama')->get();
-        $kelompok = isset($filter['kelompok']) ? $kelompokList->firstWhere('id', (int) $filter['kelompok'])
-            : ($kelompokList->first(fn ($item) => $item->aktif && $item->tahunPelajaran->aktif) ?? $kelompokList->first());
-        abort_if(isset($filter['kelompok']) && ! $kelompok, 404);
+        [$kelompokList, $kelompok] = $this->pilihanKelompok($request);
         $daftar = $kelompok ? $this->rapor->daftar($kelompok) : collect();
         $siap = $daftar->whereNotNull('target')->count();
         $bolehKelola = $this->akses->kelola($request->user());
 
         return response()->view('tahfidz.rapor-index', compact('kelompokList', 'kelompok', 'daftar', 'siap', 'bolehKelola'))
             ->header('Cache-Control', 'private, no-store');
+    }
+
+    public function leger(Request $request)
+    {
+        [$kelompokList, $kelompok] = $this->pilihanKelompok($request);
+        $leger = $kelompok ? $this->rapor->leger($kelompok) : ['surah' => collect(), 'baris' => collect()];
+
+        return response()->view('tahfidz.leger', compact('kelompokList', 'kelompok') + $leger)
+            ->header('Cache-Control', 'private, no-store');
+    }
+
+    public function eksporLeger(Request $request, int $kelompok, PenulisExcelLegerTahfidz $penulis): BinaryFileResponse
+    {
+        $kelompok = $this->kelompokRapor($request)->findOrFail($kelompok);
+        $nama = Str::slug('leger-tahfidz-'.$kelompok->nama.'-'.$kelompok->tahunPelajaran->nama).'.xlsx';
+
+        return $this->unduhLeger($penulis->buat($kelompok, $this->rapor->leger($kelompok)), $nama);
+    }
+
+    public function legerTingkat(Request $request)
+    {
+        [$tahun, $tahunDipilih, $tingkat] = $this->pilihanLegerTingkat($request);
+        $leger = $tahunDipilih ? $this->rapor->legerTingkat($tahunDipilih->id, $tingkat) : ['surah' => collect(), 'baris' => collect()];
+
+        return response()->view('tahfidz.leger-tingkat', compact('tahun', 'tahunDipilih', 'tingkat') + $leger)
+            ->header('Cache-Control', 'private, no-store');
+    }
+
+    public function eksporLegerTingkat(Request $request, PenulisExcelLegerTahfidz $penulis): BinaryFileResponse
+    {
+        [, $tahunDipilih, $tingkat] = $this->pilihanLegerTingkat($request);
+        abort_unless($tahunDipilih, 404);
+        $nama = Str::slug('leger-tahfidz-tingkat-'.$tingkat.'-'.$tahunDipilih->nama).'.xlsx';
+
+        return $this->unduhLeger($penulis->buatTingkat($tahunDipilih, $tingkat, $this->rapor->legerTingkat($tahunDipilih->id, $tingkat)), $nama);
+    }
+
+    private function unduhLeger(string $path, string $nama): BinaryFileResponse
+    {
+        return response()->download($path, $nama, [
+            'Content-Type' => PenulisExcelLegerTahfidz::MIME,
+            'Cache-Control' => 'private, no-store',
+            'X-Content-Type-Options' => 'nosniff',
+        ])->deleteFileAfterSend();
     }
 
     public function cetakKelompok(Request $request, int $kelompok)
@@ -56,6 +98,30 @@ class RaporTahfidzController extends Controller
 
         return $this->akses->cakupan($pengguna)->when(! $this->akses->kelola($pengguna), fn ($q) => $q->where('aktif', true))
             ->with(['tahunPelajaran', 'pembimbing']);
+    }
+
+    private function pilihanKelompok(Request $request): array
+    {
+        $cakupan = $this->kelompokRapor($request);
+        $filter = $request->validate(['kelompok' => ['nullable', 'integer', 'min:1']]);
+        $kelompokList = $cakupan->orderByDesc('aktif')->orderByDesc('tahun_pelajaran_id')->orderBy('nama')->get();
+        $kelompok = isset($filter['kelompok']) ? $kelompokList->firstWhere('id', (int) $filter['kelompok'])
+            : ($kelompokList->first(fn ($item) => $item->aktif && $item->tahunPelajaran->aktif) ?? $kelompokList->first());
+        abort_if(isset($filter['kelompok']) && ! $kelompok, 404);
+
+        return [$kelompokList, $kelompok];
+    }
+
+    private function pilihanLegerTingkat(Request $request): array
+    {
+        abort_unless($this->akses->kelola($request->user()), 403);
+        $filter = $request->validate(['tahun' => ['nullable', 'integer', 'min:1'],
+            'tingkat' => ['nullable', 'integer', Rule::in([7, 8, 9])]]);
+        $tahun = TahunPelajaran::orderByDesc('aktif')->orderByDesc('tanggal_mulai')->orderByDesc('id')->get();
+        $tahunDipilih = isset($filter['tahun']) ? $tahun->firstWhere('id', (int) $filter['tahun']) : $tahun->first();
+        abort_if(isset($filter['tahun']) && ! $tahunDipilih, 404);
+
+        return [$tahun, $tahunDipilih, (int) ($filter['tingkat'] ?? 7)];
     }
 
     public function pengaturan(Request $request)

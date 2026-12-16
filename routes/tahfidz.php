@@ -47,6 +47,10 @@ Route::prefix('tahfidz')->name('tahfidz.')->middleware('akun_pegawai')->group(fu
     Route::post('/perpindahan', [PerpindahanTahfidzController::class, 'store'])
         ->middleware('throttle:30,1,tahfidz-perpindahan:')->name('perpindahan.store');
     Route::get('/rapor', [RaporTahfidzController::class, 'index'])->name('rapor.index');
+    Route::get('/rapor/leger', [RaporTahfidzController::class, 'leger'])->name('rapor.leger');
+    Route::get('/rapor/leger/tingkat', [RaporTahfidzController::class, 'legerTingkat'])->name('rapor.leger.tingkat');
+    Route::get('/rapor/leger/tingkat/excel', [RaporTahfidzController::class, 'eksporLegerTingkat'])->name('rapor.leger.tingkat.excel');
+    Route::get('/rapor/leger/{kelompok}/excel', [RaporTahfidzController::class, 'eksporLeger'])->whereNumber('kelompok')->name('rapor.leger.excel');
     Route::get('/rapor/kelompok/{kelompok}/cetak', [RaporTahfidzController::class, 'cetakKelompok'])->whereNumber('kelompok')->name('rapor.kelompok.cetak');
     Route::get('/target-rapor', [RaporTahfidzController::class, 'pengaturan'])->name('rapor.pengaturan');
     Route::post('/target-rapor', [RaporTahfidzController::class, 'simpan'])->middleware('throttle:30,1,tahfidz-rapor:')->name('rapor.simpan');
